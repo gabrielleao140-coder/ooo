@@ -234,6 +234,147 @@ export function signTexture(text: string, bg: string, fg = "#ffffff"): THREE.Tex
   return finish(key, c);
 }
 
+export function eventArrowTexture(label: string, color: string): THREE.Texture | null {
+  if (typeof document === "undefined") return null;
+  const key = `eventArrow:${label}:${color}`;
+  if (cache.has(key)) return cache.get(key)!;
+  const [c, ctx] = canvas(320, 72);
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.fillStyle = "rgba(17, 21, 26, 0.92)";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 4;
+
+  const r = 10;
+  const x = 6;
+  const y = 6;
+  const w = c.width - 12;
+  const h = c.height - 12;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.font = "800 22px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label.toUpperCase(), c.width / 2, c.height / 2 + 1, w - 18);
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.minFilter = THREE.LinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  cache.set(key, t);
+  return t;
+}
+
+export function fefoBadgeTexture(storedOnce: boolean): THREE.Texture {
+  const key = storedOnce ? "fefo:expedir" : "fefo:armazenar";
+  if (cache.has(key)) return cache.get(key)!;
+  const [c, ctx] = canvas(360, 96);
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.fillStyle = "rgba(12, 24, 34, 0.94)";
+  ctx.beginPath();
+  ctx.roundRect(6, 6, c.width - 12, c.height - 12, 16);
+  ctx.fill();
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.fillStyle = "#38bdf8";
+  ctx.font = '900 32px "Inter", system-ui, sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(
+    storedOnce ? "1º FEFO · EXPEDIR" : "1º FEFO · ARMAZENAR",
+    c.width / 2,
+    c.height / 2 + 2,
+    c.width - 28,
+  );
+  return finish(key, c);
+}
+
+export function vehiclePromptTexture(tone: string, text: string): THREE.Texture {
+  const key = `vehiclePrompt:${tone}:${text}`;
+  if (cache.has(key)) return cache.get(key)!;
+  const [c, ctx] = canvas(640, 112);
+  const bg =
+    tone === "warn"
+      ? "rgba(38, 16, 20, 0.92)"
+      : tone === "ready"
+        ? "rgba(14, 34, 28, 0.92)"
+        : "rgba(22, 28, 34, 0.9)";
+  const border = tone === "warn" ? "#ef4444" : tone === "ready" ? "#3ecf8e" : "#f2c230";
+  const fg = tone === "warn" ? "#fecaca" : tone === "ready" ? "#a7f3d0" : "#f8fafc";
+
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(10, 10, c.width - 20, c.height - 20, 20);
+  ctx.fill();
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 6;
+  ctx.stroke();
+
+  ctx.fillStyle = fg;
+  ctx.font =
+    text.length > 34
+      ? '800 30px "Inter", system-ui, sans-serif'
+      : '800 34px "Inter", system-ui, sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, c.width / 2, c.height / 2 + 2, c.width - 52);
+  return finish(key, c);
+}
+
+export function terminalBadgeTexture(accent: string, label: string): THREE.Texture {
+  const key = `terminalBadge:${accent}:${label}`;
+  if (cache.has(key)) return cache.get(key)!;
+  const [c, ctx] = canvas(560, 128);
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.fillStyle = "rgba(18, 26, 32, 0.94)";
+  ctx.beginPath();
+  ctx.roundRect(8, 8, c.width - 16, c.height - 16, 16);
+  ctx.fill();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.fillStyle = accent;
+  ctx.font = '800 28px "Inter", system-ui, sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, c.width / 2, c.height / 2 + 2, c.width - 32);
+  return finish(key, c);
+}
+
+export function agvControlTexture(accent: string, label: string): THREE.Texture {
+  const key = `agvControl:${accent}:${label}`;
+  if (cache.has(key)) return cache.get(key)!;
+  const [c, ctx] = canvas(512, 128);
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.fillStyle = "rgba(22, 30, 34, 0.92)";
+  ctx.beginPath();
+  ctx.roundRect(8, 8, c.width - 16, c.height - 16, 16);
+  ctx.fill();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.fillStyle = accent;
+  ctx.font = '700 28px "Inter", system-ui, sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, c.width / 2, c.height / 2 + 2, c.width - 32);
+  return finish(key, c);
+}
+
 const PRODUCT_TEXT: Record<ProductKind, string> = {
   radio: "RÁDIO",
   lanterna: "LANTERNA",
@@ -358,6 +499,84 @@ export function iconTexture(kind: "warn" | "jam"): THREE.Texture {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("!", 64, 76);
+  return finish(key, c);
+}
+
+const KANBAN_MISSING_META: Record<ItemKind, { short: string; badge: string; accent: string }> = {
+  chapa: { short: "CHAPA", badge: "CH", accent: "#60a5fa" },
+  placa: { short: "PLACA", badge: "PL", accent: "#34d399" },
+  bateria: { short: "BATERIA", badge: "BT", accent: "#fbbf24" },
+  carcaca: { short: "CARCAÇA", badge: "CA", accent: "#f97316" },
+  placa_soldada: { short: "SOLDA", badge: "PS", accent: "#38bdf8" },
+  radio: { short: "RÁDIO", badge: "RD", accent: "#3d8bfd" },
+  lanterna: { short: "LANTERNA", badge: "LN", accent: "#f2c230" },
+  controle: { short: "CONTROLE", badge: "CT", accent: "#3ecf8e" },
+  caixa: { short: "CAIXA", badge: "CX", accent: "#cbd5e1" },
+  sucata: { short: "SUCATA", badge: "SC", accent: "#f87171" },
+};
+
+export function kanbanMissingTexture(kind: ItemKind): THREE.Texture {
+  const key = `kanbanMissing:${kind}`;
+  if (cache.has(key)) return cache.get(key)!;
+  const meta = KANBAN_MISSING_META[kind];
+  const [c, ctx] = canvas(256, 112);
+
+  // Dark slate sign with high-contrast red/amber border
+  ctx.fillStyle = "rgba(18, 22, 26, 0.96)";
+  ctx.beginPath();
+  ctx.roundRect(4, 4, 248, 104, 16);
+  ctx.fill();
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = "#ef4444";
+  ctx.stroke();
+
+  // Left icon emblem representing the missing item
+  ctx.fillStyle = meta.accent;
+  ctx.beginPath();
+  ctx.roundRect(14, 14, 72, 84, 12);
+  ctx.fill();
+
+  ctx.fillStyle = "#11161b";
+  ctx.strokeStyle = "#11161b";
+  ctx.lineWidth = 4;
+  if (kind === "chapa" || kind === "carcaca") {
+    // Metal sheet / casing silhouette
+    ctx.fillRect(26, 30, 48, 34);
+    if (kind === "carcaca") {
+      ctx.fillStyle = meta.accent;
+      ctx.fillRect(36, 38, 28, 18);
+    }
+  } else if (kind === "placa" || kind === "placa_soldada") {
+    // Circuit board traces
+    ctx.fillRect(28, 26, 44, 46);
+    ctx.fillStyle = meta.accent;
+    ctx.fillRect(34, 34, 12, 12);
+    ctx.fillRect(52, 46, 12, 12);
+  } else if (kind === "bateria") {
+    // Battery cell + terminal
+    ctx.fillRect(42, 22, 16, 8);
+    ctx.fillRect(30, 30, 40, 48);
+    ctx.fillStyle = meta.accent;
+    ctx.fillRect(38, 42, 24, 6);
+    ctx.fillRect(47, 33, 6, 24);
+  } else {
+    ctx.font = font(42);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(meta.badge, 50, 56);
+  }
+
+  // Missing header + item name
+  ctx.fillStyle = "#fca5a5";
+  ctx.font = font(26);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText("! FALTA", 98, 34, 146);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = font(meta.short.length > 7 ? 34 : 40);
+  ctx.fillText(meta.short, 98, 74, 146);
+
   return finish(key, c);
 }
 

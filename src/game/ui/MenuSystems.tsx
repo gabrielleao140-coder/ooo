@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { LEVELS } from "../levels";
 import { disconnectRoom, openRoom } from "../network";
 import { formatStars } from "../progress";
+import { GRAPHICS_ORDER, GRAPHICS_SPECS } from "../scene/runtime";
 import { useUI } from "../store";
 
 export function MenuSystems() {
@@ -99,17 +100,37 @@ export function MenuSystems() {
           </label>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-6">
-        <label className="flex items-center gap-2 text-sm font-semibold">
-          <input
-            type="checkbox"
-            checked={ui.progress.reduced}
-            onChange={(e) => ui.setReduced(e.target.checked)}
-          />{" "}
-          Reduzir efeitos
-        </label>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1.5" role="group" aria-label="Qualidade gráfica">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold">Qualidade gráfica:</span>
+            <div className="inline-flex rounded-md border border-input bg-background/60 p-0.5">
+              {GRAPHICS_ORDER.map((profile) => {
+                const selected = ui.progress.graphics === profile;
+                return (
+                  <button
+                    key={profile}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => ui.setGraphics(profile)}
+                    className={`rounded px-2.5 py-1 text-xs font-semibold transition ${
+                      selected
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {GRAPHICS_SPECS[profile].label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {GRAPHICS_SPECS[ui.progress.graphics].description}
+          </p>
+        </div>
         {ui.players >= 2 && ui.selectedLevel === 1 && !ui.onlineRole && (
-          <label className="flex items-center gap-2 text-sm font-semibold">
+          <label className="flex items-center gap-2 pt-1 text-sm font-semibold">
             <input
               type="checkbox"
               checked={ui.splitScreen}

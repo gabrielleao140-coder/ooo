@@ -139,6 +139,17 @@ export function HowTo() {
                 </li>
               ))}
             </ol>
+            <div className="mx-5 mb-5 rounded-md border border-primary/30 bg-background/60 px-3 py-2 text-sm text-muted-foreground">
+              <p>
+                <strong className="text-foreground">Quadro Kanban (Oficina Nv. 1+):</strong>{" "}
+                acompanha cada pedido nas colunas <i>A fazer</i>, <i>Em produção</i>,{" "}
+                <i>Embalado</i> e <i>Entregue</i>.
+              </p>
+              <p className="mt-1">
+                No Nv. 2 mostra o contador de WIP (limite 6); no Nv. 3 pisca sobre a estação o item
+                que falta.
+              </p>
+            </div>
           </div>
 
           <div className="border-t border-border">

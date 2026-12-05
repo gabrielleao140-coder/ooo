@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { T } from "./constants";
 import { configureRun, evolutionSummary } from "./evolution";
 import { createGame, makeItem, step, tileAt } from "./game";
+import { kanbanBoardState, stationMissingItem } from "./hints";
 import { LEVEL_1 } from "./level1";
+import { LEVEL_2 } from "./level2";
 import { EMPTY_INPUT, type Item, type RawKind } from "./types";
 
 function startProductionGame(kanbanLevel: number, seed = 2026, players = 2) {
@@ -506,5 +508,106 @@ describe("Kanban (produção puxada)", () => {
     expect(lv2.avgIdle).toBeLessThan(lv0.avgIdle);
     expect(lv2.delivered).toBeGreaterThanOrEqual(lv0.delivered);
     expect(lv3.delivered).toBeGreaterThanOrEqual(lv2.delivered);
+  });
+
+  it("kanbanBoardState lê estado real da linha (colunas, VIP, WIP 5/6 e 6/6, doca no guest) e oculta no nível 0 ou armazém", () => {
+    const g0 = startProductionGame(0, 12, 1);
+    expect(kanbanBoardState(g0)).toBeUndefined();
+
+    const gWh = createGame(LEVEL_2, 1, 12);
+    configureRun(gWh, {
+      names: ["Lumi"],
+      modules: { turbo: 0, bateria: 0, drone: 0, kanban: 3 },
+      reduced: false,
+    });
+    expect(kanbanBoardState(gWh)).toBeUndefined();
+
+    const g = startProductionGame(2, 88, 2);
+    g.nextOrderIn = 999;
+    g.forklift.pauseT = 999;
+    g.orders = [
+      { id: 1, product: "radio", color: "azul", timeLeft: 60, total: 80, vip: false },
+      { id: 2, product: "lanterna", color: "laranja", timeLeft: 30, total: 42, vip: true },
+      { id: 3, product: "controle", color: "azul", timeLeft: 70, total: 80, vip: false },
+    ];
+    // Item parado na esteira não move cartão para Em produção
+    tileAt(g, 2, 1)!.item = makeItem(g, "chapa");
+    step(g, 0.05, [{ ...EMPTY_INPUT }, { ...EMPTY_INPUT }]);
+    let board = kanbanBoardState(g)!;
+    expect(board.level).toBe(2);
+    expect(board.wipLimit).toBe(6);
+    expect(board.cards.map((c) => [c.id, c.column])).toEqual([
+      [2, "a_fazer"],
+      [1, "a_fazer"],
+      [3, "a_fazer"],
+    ]);
+
+    // Jogador pega chapa para lanterna VIP -> pedido VIP vai para em_producao
+    g.players[0]!.held = tileAt(g, 2, 1)!.item;
+    tileAt(g, 2, 1)!.item = null;
+    // Caixa etiquetada azul de radio -> pedido radio vai para embalado
+    const cnt = tileAt(g, 10, 3)!;
+    cnt.item = makeItem(g, "caixa", { product: "radio", label: "azul" });
+    step(g, 0.05, [{ ...EMPTY_INPUT }, { ...EMPTY_INPUT }]);
+    board = kanbanBoardState(g)!;
+    expect(board.cards.find((c) => c.id === 2)?.column).toBe("em_producao");
+    expect(board.cards.find((c) => c.id === 1)?.column).toBe("embalado");
+    expect(board.cards.find((c) => c.id === 3)?.column).toBe("a_fazer");
+
+    // Caixa na doca sem orderId (caso do cliente convidado online) mantém Embalado por produto+cor
+    const dock = g.extra.docks[1]!;
+    const orangeBox = makeItem(g, "caixa", { product: "lanterna", label: "laranja" });
+    dock.cargo.push({ item: orangeBox, player: 0, remaining: 4, orderId: 0 });
+    step(g, 0.05, [{ ...EMPTY_INPUT }, { ...EMPTY_INPUT }]);
+    board = kanbanBoardState(g)!;
+    expect(board.cards.find((c) => c.id === 2)?.column).toBe("embalado");
+
+    // Preenche 5 itens ativos -> WIP 5/6 com paused=false; depois 6º item -> WIP 6/6 com paused=true
+    const freeCounters = g.tiles.filter((t) => t.kind === "counter" && !t.item).slice(0, 4);
+    freeCounters[0]!.item = makeItem(g, "placa");
+    freeCounters[1]!.item = makeItem(g, "bateria");
+    freeCounters[2]!.item = makeItem(g, "carcaca");
+    step(g, 0.05, [{ ...EMPTY_INPUT }, { ...EMPTY_INPUT }]);
+    board = kanbanBoardState(g)!;
+    expect(board.wip).toBe(5);
+    expect(board.paused).toBe(false);
+
+    freeCounters[3]!.item = makeItem(g, "chapa");
+    step(g, 0.05, [{ ...EMPTY_INPUT }, { ...EMPTY_INPUT }]);
+    board = kanbanBoardState(g)!;
+    expect(board.wip).toBe(6);
+    expect(board.paused).toBe(true);
+    expect(board.deliveredTotal).toBe(g.stats.delivered);
+  });
+
+  it("stationMissingItem indica falta por estação somente no nível 3 durante jogo ativo", () => {
+    const pressTile = (g: ReturnType<typeof startProductionGame>) =>
+      g.tiles.find((t) => t.kind === "press")!;
+    const weldTile = (g: ReturnType<typeof startProductionGame>) =>
+      g.tiles.find((t) => t.kind === "weld")!;
+    const asmTile = (g: ReturnType<typeof startProductionGame>) =>
+      g.tiles.find((t) => t.kind === "assembly")!;
+
+    const g2 = startProductionGame(2, 41, 1);
+    g2.orders = [{ id: 1, product: "radio", color: "azul", timeLeft: 70, total: 80, vip: false }];
+    expect(stationMissingItem(g2, pressTile(g2))).toBeNull();
+
+    const g3 = startProductionGame(3, 41, 1);
+    g3.orders = [{ id: 1, product: "radio", color: "azul", timeLeft: 70, total: 80, vip: false }];
+    const press = pressTile(g3);
+    const weld = weldTile(g3);
+    const asm = asmTile(g3);
+
+    expect(stationMissingItem(g3, press)).toBe("chapa");
+    expect(stationMissingItem(g3, weld)).toBe("placa");
+    expect(stationMissingItem(g3, asm)).toBeTruthy();
+
+    // Se a montagem já tem carcaça, indica falta da placa soldada
+    asm.item = makeItem(g3, "carcaca");
+    expect(stationMissingItem(g3, asm)).toBe("placa_soldada");
+
+    // Quando a prensa recebe chapa, não indica mais falta nela
+    press.item = makeItem(g3, "chapa");
+    expect(stationMissingItem(g3, press)).toBeNull();
   });
 });

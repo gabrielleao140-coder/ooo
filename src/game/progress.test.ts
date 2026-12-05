@@ -246,4 +246,38 @@ describe("progresso e compra da frota (AGV)", () => {
       expect(purchase(p, key)).toEqual(p);
     }
   });
+
+  it("migra saves antigos com reduced=true/false para perfis gráficos e sincroniza setGraphics/setReduced", () => {
+    expect(defaultProgress().graphics).toBe("alta");
+    expect(defaultProgress().reduced).toBe(false);
+
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ coins: 40, reduced: true }));
+    const fromReduced = readProgress();
+    expect(fromReduced.graphics).toBe("baixa");
+    expect(fromReduced.reduced).toBe(true);
+
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ coins: 40, reduced: false }));
+    const fromFull = readProgress();
+    expect(fromFull.graphics).toBe("alta");
+    expect(fromFull.reduced).toBe(false);
+
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ graphics: "media", reduced: true }));
+    const explicitMedia = readProgress();
+    expect(explicitMedia.graphics).toBe("media");
+    expect(explicitMedia.reduced).toBe(false);
+
+    useUI.getState().setGraphics("media");
+    expect(useUI.getState().progress.graphics).toBe("media");
+    expect(useUI.getState().progress.reduced).toBe(false);
+    expect(readProgress().graphics).toBe("media");
+
+    useUI.getState().setGraphics("baixa");
+    expect(useUI.getState().progress.graphics).toBe("baixa");
+    expect(useUI.getState().progress.reduced).toBe(true);
+    expect(readProgress().graphics).toBe("baixa");
+
+    useUI.getState().setReduced(false);
+    expect(useUI.getState().progress.graphics).toBe("alta");
+    expect(useUI.getState().progress.reduced).toBe(false);
+  });
 });

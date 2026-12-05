@@ -14,12 +14,35 @@ import {
   shouldShowWeldingMask,
 } from "./characterAction";
 import { CHARACTERS, applyWorkerPalette, fitObject, skinForCharacter } from "./models";
+import { freezeStaticTransform } from "./geometryMerge";
 import { PLAYER_COLORS, runtime } from "./runtime";
 import { CleaningView } from "./CleaningView";
 import { WeldingView, type WeldingRigState } from "./WeldingView";
 import { signTexture, targetTexture } from "./textures";
 
 const CLEANING_CLIP = "interact-both";
+const DIAMOND_GEO = new THREE.OctahedronGeometry(0.1, 0);
+const PLAYER_RING_GEO = new THREE.RingGeometry(0.34, 0.43, 32);
+const PLAYER_ARROW_GEO = new THREE.CircleGeometry(0.06, 3);
+const TARGET_PLANE_GEO = new THREE.PlaneGeometry(0.98, 0.98);
+const PLAYER_RING_MATS = PLAYER_COLORS.map(
+  (c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.9 }),
+);
+const PLAYER_ARROW_MATS = PLAYER_COLORS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+const DIAMOND_MATS = {
+  lumi: new THREE.MeshStandardMaterial({
+    color: CHARACTER_APPEARANCE.lumi.diamond,
+    emissive: CHARACTER_APPEARANCE.lumi.diamond,
+    emissiveIntensity: 0.65,
+    roughness: 0.35,
+  }),
+  beni: new THREE.MeshStandardMaterial({
+    color: CHARACTER_APPEARANCE.beni.diamond,
+    emissive: CHARACTER_APPEARANCE.beni.diamond,
+    emissiveIntensity: 0.65,
+    roughness: 0.35,
+  }),
+} as const;
 
 function pickClip(
   p: Game["players"][number],
@@ -46,7 +69,6 @@ function PlayerView({
   lowFx: boolean;
 }) {
   const variant = characterVariant(idx);
-  const outfit = CHARACTER_APPEARANCE[variant];
   const { scene, animations } = useGLTF(
     CHARACTERS[idx % CHARACTERS.length] ?? CHARACTERS[0] ?? "",
   ) as unknown as { scene: THREE.Group; animations: THREE.AnimationClip[] };
@@ -81,6 +103,17 @@ function PlayerView({
     });
     return result;
   }, [character]);
+  const boneRefs = useMemo(
+    () => ({
+      torso: bones.get("torso"),
+      head: bones.get("head"),
+      left: bones.get("arm-left"),
+      right: bones.get("arm-right"),
+      legL: bones.get("leg-left"),
+      legR: bones.get("leg-right"),
+    }),
+    [bones],
+  );
   const yaw = useRef(Math.PI);
   const name = useUI((s) => s.onlineRun?.config.names[idx] ?? s.progress.names[idx]);
   const label = useRef<HTMLSpanElement>(null);
@@ -109,10 +142,17 @@ function PlayerView({
       const viewingVehicle = Boolean(viewerWorker?.vehicle);
       const usingJack = Boolean(worker && worker.jack >= 0);
       const viewingJack = Boolean(viewerWorker && viewerWorker.jack >= 0);
-      const sharedJackActive =
-        !runtime.splitActive &&
-        useUI.getState().onlineRole === null &&
-        g.logistics.jacks.some((j) => j.owner >= 0);
+      let anyJackOwned = false;
+      if (!runtime.splitActive && useUI.getState().onlineRole === null) {
+        const jacks = g.logistics.jacks;
+        for (let i = 0; i < jacks.length; i++) {
+          if (jacks[i]!.owner >= 0) {
+            anyJackOwned = true;
+            break;
+          }
+        }
+      }
+      const sharedJackActive = anyJackOwned;
       const vis =
         worker?.vehicle === "empilhadeira"
           ? false
@@ -140,11 +180,16 @@ function PlayerView({
     };
   }, [applyForViewer]);
 
+  const didSync = useRef(false);
+
   useFrame((state, delta) => {
     const g = runtime.game;
     const p = g?.players[idx];
     const o = root.current;
     if (!p || !o || !g) return;
+    mixer.timeScale = runtime.sceneActive ? 1 : 0;
+    if (didSync.current && !runtime.sceneActive) return;
+    didSync.current = true;
     const seated = false;
     const uiState = useUI.getState();
     const action = resolveCharacterAction(g, idx);
@@ -161,7 +206,6 @@ function PlayerView({
     if (!runtime.splitActive) applyForViewer(uiState.viewPlayer);
     character.scale.setScalar(seated ? 0.7 : 1);
     character.rotation.x = p.cleaning && !hasCleaningClip ? 0.35 : seated ? -0.12 : 0;
-    mixer.timeScale = uiState.paused || uiState.tutorial ? 0 : 1;
 
     let targetYaw = Math.atan2(p.facing.x, p.facing.z);
     if (action.faceTarget) {
@@ -203,12 +247,7 @@ function PlayerView({
       current.current = clip;
     }
 
-    const torso = bones.get("torso");
-    const head = bones.get("head");
-    const left = bones.get("arm-left");
-    const right = bones.get("arm-right");
-    const legL = bones.get("leg-left");
-    const legR = bones.get("leg-right");
+    const { torso, head, left, right, legL, legR } = boneRefs;
 
     if (action.kind === "weld") {
       proceduralActive.current = true;
@@ -267,20 +306,18 @@ function PlayerView({
       <WeldingView
         variant={variant}
         rootRef={root}
-        headBone={bones.get("head")}
-        armLeftBone={bones.get("arm-left")}
-        armRightBone={bones.get("arm-right")}
+        headBone={boneRefs.head}
+        armLeftBone={boneRefs.left}
+        armRightBone={boneRefs.right}
         rigStateRef={rigStateRef}
       />
-      <mesh ref={diamondRef} position={[0, 1.66, 0]} visible={false}>
-        <octahedronGeometry args={[0.1, 0]} />
-        <meshStandardMaterial
-          color={outfit.diamond}
-          emissive={outfit.diamond}
-          emissiveIntensity={0.65}
-          roughness={0.35}
-        />
-      </mesh>
+      <mesh
+        ref={diamondRef}
+        position={[0, 1.66, 0]}
+        visible={false}
+        geometry={DIAMOND_GEO}
+        material={DIAMOND_MATS[variant]}
+      />
       {showLabel && !splitActive && (
         <Html position={[0, 1.9, 0]} center zIndexRange={[5, 0]} style={{ pointerEvents: "none" }}>
           <span
@@ -297,14 +334,20 @@ function PlayerView({
           <spriteMaterial map={spriteTex} transparent depthWrite={false} />
         </sprite>
       )}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
-        <ringGeometry args={[0.34, 0.43, 32]} />
-        <meshBasicMaterial color={color} transparent opacity={0.9} />
-      </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.021, 0.48]}>
-        <circleGeometry args={[0.06, 3]} />
-        <meshBasicMaterial color={color} />
-      </mesh>
+      <mesh
+        ref={freezeStaticTransform}
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, 0.02, 0]}
+        geometry={PLAYER_RING_GEO}
+        material={PLAYER_RING_MATS[idx] ?? PLAYER_RING_MATS[0]}
+      />
+      <mesh
+        ref={freezeStaticTransform}
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, 0.021, 0.48]}
+        geometry={PLAYER_ARROW_GEO}
+        material={PLAYER_ARROW_MATS[idx] ?? PLAYER_ARROW_MATS[0]}
+      />
     </group>
   );
 }
@@ -312,17 +355,31 @@ function PlayerView({
 function TargetMarker({ idx }: { idx: number }) {
   const ref = useRef<THREE.Mesh>(null);
   const tex = useMemo(() => targetTexture(), []);
+  const mat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: tex,
+        color: PLAYER_COLORS[idx] ?? "#ffffff",
+        transparent: true,
+        depthWrite: false,
+      }),
+    [tex, idx],
+  );
+  const didSync = useRef(false);
   useFrame((state) => {
     const g = runtime.game;
     const p = g?.players[idx];
     const m = ref.current;
     if (!g || !p || !m) return;
+    if (didSync.current && !runtime.sceneActive) return;
     if (p.target < 0 || g.phase !== "playing") {
       if (m.visible) m.visible = false;
+      didSync.current = true;
       return;
     }
     const t = g.tiles[p.target];
     if (!t) return;
+    didSync.current = true;
     if (!m.visible) m.visible = true;
     const y = (ITEM_Y[t.kind] ?? 0.5) + 0.015;
     m.position.set(t.x, y, t.z);
@@ -330,15 +387,13 @@ function TargetMarker({ idx }: { idx: number }) {
     m.scale.set(s, s, s);
   });
   return (
-    <mesh ref={ref} rotation={[-Math.PI / 2, 0, 0]} renderOrder={5}>
-      <planeGeometry args={[0.98, 0.98]} />
-      <meshBasicMaterial
-        map={tex}
-        color={PLAYER_COLORS[idx] ?? "#ffffff"}
-        transparent
-        depthWrite={false}
-      />
-    </mesh>
+    <mesh
+      ref={ref}
+      rotation={[-Math.PI / 2, 0, 0]}
+      renderOrder={5}
+      geometry={TARGET_PLANE_GEO}
+      material={mat}
+    />
   );
 }
 

@@ -168,7 +168,7 @@ const FACTORY_STEPS: TutorialStepDef[] = [
   {
     id: "move_pick",
     title: "Mover e pegar na esteira",
-    text: "Mova até a esteira (WASD) e pegue uma chapa usando Espaço.",
+    text: "Mova até a esteira (WASD) e pegue uma chapa usando Espaço.\nCom Kanban (Oficina Nv. 1+), a esteira puxa só o que os pedidos precisam e o quadro mostra A fazer → Em produção → Embalado → Entregue.\nNo Nv. 2 exibe o limite de WIP (6) e no Nv. 3 pisca sobre a estação o item que falta.",
     prepare(g) {
       g.orders = [
         {

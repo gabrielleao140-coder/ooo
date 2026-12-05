@@ -18,21 +18,36 @@ function ItemView({
   label?: LabelColor | null | undefined;
 }) {
   const ref = useRef<THREE.Group>(null);
+  const didSync = useRef(false);
+  const lastX = useRef(Number.NaN);
+  const lastY = useRef(Number.NaN);
+  const lastZ = useRef(Number.NaN);
+  const lastRotY = useRef(Number.NaN);
   useFrame((state) => {
     const g = runtime.game;
-    const it = g?.items.get(id);
     const o = ref.current;
     if (!o) return;
+    if (didSync.current && !runtime.sceneActive) return;
+    const it = g?.items.get(id);
     if (!it) {
       if (o.visible) o.visible = false;
+      didSync.current = true;
       return;
     }
+    didSync.current = true;
     if (!o.visible) o.visible = true;
-    o.position.set(it.pos.x, it.pos.y, it.pos.z);
-    o.rotation.y = it.onFloor ? (id * 1.7) % Math.PI : 0;
-    if (!it.onFloor && it.pos.y > 0.6 && it.pos.y < 0.8) {
-      // carried: tiny bob
-      o.position.y += Math.sin(state.clock.elapsedTime * 10 + id) * 0.01;
+    const bobbing = !it.onFloor && it.pos.y > 0.6 && it.pos.y < 0.8;
+    const nextY = bobbing ? it.pos.y + Math.sin(state.clock.elapsedTime * 10 + id) * 0.01 : it.pos.y;
+    if (it.pos.x !== lastX.current || nextY !== lastY.current || it.pos.z !== lastZ.current) {
+      lastX.current = it.pos.x;
+      lastY.current = nextY;
+      lastZ.current = it.pos.z;
+      o.position.set(it.pos.x, nextY, it.pos.z);
+    }
+    const rotY = it.onFloor ? (id * 1.7) % Math.PI : 0;
+    if (rotY !== lastRotY.current) {
+      lastRotY.current = rotY;
+      o.rotation.y = rotY;
     }
   });
   return (

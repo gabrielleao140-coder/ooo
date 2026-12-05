@@ -16,7 +16,14 @@ import {
 } from "../sim/logistics";
 import { tileAt } from "../sim/game";
 import { comboMultiplier } from "../sim/scoring";
-import { EVENT_COLORS, eventTargets, nextHints, type EventTarget } from "../sim/hints";
+import {
+  EVENT_COLORS,
+  eventTargets,
+  kanbanBoardState,
+  nextHints,
+  type EventTarget,
+  type KanbanBoardState,
+} from "../sim/hints";
 import { PRODUCT_LABEL, PRODUCTS } from "../sim/items";
 import { type Game, drainEvents, starsOf, step, timeLeft } from "../sim/game";
 import { tutorialSummary, type TutorialHudState } from "../sim/tutorial";
@@ -52,7 +59,17 @@ import { LevelStatic, StationModels } from "./Level";
 import { PerfProbe } from "./PerfOverlay";
 import { PlayersView } from "./PlayersView";
 import { PostFx } from "./PostFx";
-import { clearEdgeArrows, isPerfEnabled, runtime } from "./runtime";
+import type { GraphicsProfile } from "../progress";
+import {
+  GRAPHICS_SPECS,
+  clearEdgeArrows,
+  computeShadowFrustum,
+  createGraphicsAutoState,
+  isPerfEnabled,
+  resolveProfileDpr,
+  runtime,
+  stepGraphicsAutoState,
+} from "./runtime";
 
 const PITCH = (58 * Math.PI) / 180;
 /** Camera feel: slow handheld drift + a short dolly-in when the shift opens. */
@@ -60,6 +77,15 @@ const SWAY_X = 0.05;
 const SWAY_Y = 0.03;
 const INTRO_PULLBACK = 0.12;
 const INTRO_SECONDS = 2.2;
+const ZERO_LOOK = { x: 0, y: 0 };
+const _camUniqueTargets: EventTarget[] = [];
+
+function findJackOwner(jacks: Game["logistics"]["jacks"]): number {
+  for (let i = 0; i < jacks.length; i++) {
+    if (jacks[i]!.owner >= 0) return jacks[i]!.owner;
+  }
+  return -1;
+}
 
 interface PlayerCamState {
   base: THREE.Vector3;
@@ -366,7 +392,7 @@ function SplitCameraRig({ game }: { game: Game }) {
         cam.aspect = vp.aspect;
         projDirty = true;
       }
-      const look = runtime.playerLooks[vp.player] ?? { x: 0, y: 0 };
+      const look = runtime.playerLooks[vp.player] ?? ZERO_LOOK;
       const lookReset = runtime.playerLookResets[vp.player] ?? false;
       const cabinPref = ui.forkliftCabins[vp.player] ?? true;
       updateWarehouseCamera(
@@ -468,12 +494,14 @@ function CameraRig({ game }: { game: Game }) {
         online,
       );
       cam.updateMatrixWorld();
-      const jackOwner = game.logistics.jacks.find((j) => j.owner >= 0)?.owner;
+      const jackOwner = findJackOwner(game.logistics.jacks);
       const viewFocus = online
         ? ui.viewPlayer
         : game.logistics.forklift.driver >= 0
           ? game.logistics.forklift.driver
-          : (jackOwner ?? 0);
+          : jackOwner >= 0
+            ? jackOwner
+            : 0;
       updateEdgeArrowSlot(0, eventTargets(game, viewFocus), cam);
       for (let i = 1; i < 4; i++) updateEdgeArrowSlot(i, null, cam);
       return;
@@ -507,17 +535,23 @@ function CameraRig({ game }: { game: Game }) {
       updateEdgeArrowSlot(0, eventTargets(game, ui.viewPlayer), cam);
       for (let i = 1; i < 4; i++) updateEdgeArrowSlot(i, null, cam);
     } else {
-      const unique: EventTarget[] = [];
-      const seen = new Set<string>();
-      for (const p of game.players) {
-        const et = eventTargets(game, p.id);
+      _camUniqueTargets.length = 0;
+      for (let i = 0; i < game.players.length; i++) {
+        const et = eventTargets(game, game.players[i]!.id);
         if (!et) continue;
-        const sig = `${et.kind}:${Math.round(et.x * 10)}:${Math.round(et.z * 10)}`;
-        if (seen.has(sig)) continue;
-        seen.add(sig);
-        unique.push(et);
+        const rx = Math.round(et.x * 10);
+        const rz = Math.round(et.z * 10);
+        let dup = false;
+        for (let j = 0; j < _camUniqueTargets.length; j++) {
+          const u = _camUniqueTargets[j]!;
+          if (u.kind === et.kind && Math.round(u.x * 10) === rx && Math.round(u.z * 10) === rz) {
+            dup = true;
+            break;
+          }
+        }
+        if (!dup) _camUniqueTargets.push(et);
       }
-      for (let i = 0; i < 4; i++) updateEdgeArrowSlot(i, unique[i] ?? null, cam);
+      for (let i = 0; i < 4; i++) updateEdgeArrowSlot(i, _camUniqueTargets[i] ?? null, cam);
     }
   });
   return null;
@@ -602,7 +636,9 @@ function Stepper({ game }: { game: Game }) {
   const finished = useRef(false);
   useFrame((_, delta) => {
     const ui = useUI.getState();
-    if (ui.paused || ui.tutorial || ui.screen !== "game" || ui.onlineDisconnected) {
+    const active = !(ui.paused || ui.tutorial || ui.screen !== "game" || ui.onlineDisconnected);
+    runtime.sceneActive = active;
+    if (!active) {
       if (document.pointerLockElement) document.exitPointerLock();
       clearPressed();
       return;
@@ -817,9 +853,14 @@ function Stepper({ game }: { game: Game }) {
       const hints = sameHints(prev.hints, rawHints) ? prev.hints : rawHints;
       const rawTutorial = tutorialSummary(game);
       const tutorial = sameTutorial(prev.tutorial, rawTutorial) ? prev.tutorial : rawTutorial;
+      const rawKanbanBoard = kanbanBoardState(game);
+      const kanbanBoard = sameKanbanBoard(prev.kanbanBoard, rawKanbanBoard)
+        ? prev.kanbanBoard
+        : rawKanbanBoard;
 
       if (
         evolution !== prev.evolution ||
+        kanbanBoard !== prev.kanbanBoard ||
         docks !== prev.docks ||
         logistics !== prev.logistics ||
         tutorial !== prev.tutorial ||
@@ -835,6 +876,7 @@ function Stepper({ game }: { game: Game }) {
         useUI.setState({
           hud: {
             evolution,
+            kanbanBoard,
             docks,
             logistics,
             tutorial,
@@ -891,32 +933,43 @@ function ReadySignal({ wrapper }: { wrapper: React.RefObject<HTMLDivElement | nu
   return null;
 }
 
-function SunLight({ game }: { game: Game }) {
+function SunLight({ game, shadowMapSize }: { game: Game; shadowMapSize: 512 | 1024 }) {
   const light = useRef<THREE.DirectionalLight>(null);
   const target = useRef<THREE.Object3D>(null);
   const warehouse = game.level.mode === "warehouse";
-  const tx = warehouse ? (game.w - 1) / 2 : 7.5;
-  const tz = warehouse ? (game.h - 1) / 2 : 4.5;
-  const span = warehouse ? Math.max(game.w, game.h) * 0.65 : 12;
+  const frustum = useMemo(
+    () => computeShadowFrustum(warehouse, game.w, game.h),
+    [warehouse, game.w, game.h],
+  );
   useLayoutEffect(() => {
     if (light.current && target.current) light.current.target = target.current;
   }, []);
+  useEffect(() => {
+    const dl = light.current;
+    if (!dl) return;
+    if (dl.shadow.map) {
+      dl.shadow.map.dispose();
+      dl.shadow.map = null;
+    }
+    dl.shadow.camera.updateProjectionMatrix();
+    dl.shadow.needsUpdate = true;
+  }, [shadowMapSize, frustum]);
   return (
     <>
-      <object3D ref={target} position={[tx, 0, tz]} />
+      <object3D ref={target} position={frustum.target} />
       <directionalLight
         ref={light}
-        position={[tx + 4, warehouse ? 32 : 16, tz + 10]}
+        position={frustum.position}
         intensity={1.7}
         color="#ffe9c9"
         castShadow
-        shadow-mapSize={[1024, 1024]}
-        shadow-camera-left={-span}
-        shadow-camera-right={span}
-        shadow-camera-top={span}
-        shadow-camera-bottom={-span}
-        shadow-camera-near={1}
-        shadow-camera-far={warehouse ? 140 : 50}
+        shadow-mapSize={[shadowMapSize, shadowMapSize]}
+        shadow-camera-left={frustum.left}
+        shadow-camera-right={frustum.right}
+        shadow-camera-top={frustum.top}
+        shadow-camera-bottom={frustum.bottom}
+        shadow-camera-near={frustum.near}
+        shadow-camera-far={frustum.far}
         shadow-bias={-0.0005}
         shadow-normalBias={0.02}
       />
@@ -977,6 +1030,44 @@ function sameEvolution(
       aw.equipment.botas !== bw.equipment.botas
     )
       return false;
+  }
+  return true;
+}
+
+function sameKanbanBoard(
+  a: KanbanBoardState | undefined,
+  b: KanbanBoardState | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.level !== b.level ||
+    a.wip !== b.wip ||
+    a.wipLimit !== b.wipLimit ||
+    a.paused !== b.paused ||
+    a.starving !== b.starving ||
+    a.needed !== b.needed ||
+    a.deliveredTotal !== b.deliveredTotal ||
+    a.deliveredByProduct.lanterna !== b.deliveredByProduct.lanterna ||
+    a.deliveredByProduct.radio !== b.deliveredByProduct.radio ||
+    a.deliveredByProduct.controle !== b.deliveredByProduct.controle ||
+    a.cards.length !== b.cards.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.cards.length; i++) {
+    const ac = a.cards[i]!;
+    const bc = b.cards[i]!;
+    if (
+      ac.id !== bc.id ||
+      ac.product !== bc.product ||
+      ac.color !== bc.color ||
+      ac.vip !== bc.vip ||
+      ac.column !== bc.column ||
+      Math.floor(ac.timeLeft) !== Math.floor(bc.timeLeft)
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -1228,17 +1319,26 @@ function installDebug(game: Game) {
 
 export function GameCanvas({ game }: { game: Game }) {
   const wrapper = useRef<HTMLDivElement>(null);
-  const maxDpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 1.25) : 1;
-  const [dpr, setDpr] = useState(maxDpr);
-  const [lowFx, setLowFx] = useState(() => game.extra.reduced);
+  const deviceDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const configuredProfile = useUI((s) => s.progress.graphics);
+  const ceiling: GraphicsProfile = game.extra.reduced ? "baixa" : configuredProfile;
+  const [autoGraphics, setAutoGraphics] = useState(() => createGraphicsAutoState(ceiling));
+  useEffect(() => {
+    setAutoGraphics(createGraphicsAutoState(ceiling));
+  }, [ceiling]);
+  const activeProfile = autoGraphics.profile;
+  const spec = GRAPHICS_SPECS[activeProfile];
+  const lowFx = spec.lowFx || game.extra.reduced;
+  const shadowMapSize = spec.shadowMapSize;
   const playersCount = useUI((s) => s.players);
   const onlineRole = useUI((s) => s.onlineRole);
   const splitPref = useUI((s) => s.splitScreen);
   const splitActive = isSplitScreenActive(game.level.mode, playersCount, onlineRole, splitPref);
-  const effectiveDpr = splitActive ? Math.min(dpr, 1) : dpr;
+  const effectiveDpr = resolveProfileDpr(activeProfile, deviceDpr, splitActive);
   const production = !game.level.mode || game.level.mode === "production";
   runtime.game = game;
   runtime.splitActive = splitActive;
+  runtime.graphicsProfile = activeProfile;
   useEffect(() => {
     runtime.game = game;
     runtime.splitActive = splitActive;
@@ -1281,18 +1381,14 @@ export function GameCanvas({ game }: { game: Game }) {
         <PerformanceMonitor
           ms={200}
           iterations={5}
+          flipflops={Infinity}
           onDecline={() => {
-            setDpr(0.85);
-            setLowFx(true);
+            const now = performance.now();
+            setAutoGraphics((cur) => stepGraphicsAutoState(cur, "decline", now));
           }}
           onIncline={() => {
-            setDpr(maxDpr);
-            if (!game.extra.reduced) setLowFx(false);
-          }}
-          flipflops={2}
-          onFallback={() => {
-            setDpr(0.8);
-            setLowFx(true);
+            const now = performance.now();
+            setAutoGraphics((cur) => stepGraphicsAutoState(cur, "incline", now));
           }}
         />
         <color attach="background" args={["#1d2329"]} />
@@ -1306,7 +1402,7 @@ export function GameCanvas({ game }: { game: Game }) {
         />
         {splitActive ? <SplitCameraRig game={game} /> : <CameraRig game={game} />}
         <hemisphereLight args={["#dfe9f5", "#4a4033", 0.45]} />
-        <SunLight game={game} />
+        <SunLight game={game} shadowMapSize={shadowMapSize} />
         <Environment resolution={64} frames={1}>
           <Lightformer
             intensity={0.9}
@@ -1362,7 +1458,7 @@ export function GameCanvas({ game }: { game: Game }) {
         <Stepper game={game} />
         <DebugScene />
         {isPerfEnabled() && <PerfProbe />}
-        {!splitActive && <PostFx quality={lowFx || game.extra.reduced ? "baixa" : "alta"} />}
+        {!splitActive && <PostFx quality={lowFx ? "baixa" : activeProfile} />}
       </Canvas>
     </div>
   );

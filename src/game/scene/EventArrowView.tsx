@@ -4,52 +4,7 @@ import * as THREE from "three";
 import { EVENT_COLORS, eventTargets, type EventTarget } from "../sim/hints";
 import { useUI } from "../store";
 import { runtime } from "./runtime";
-
-function createLabelTexture(label: string, color: string): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") return null;
-  const canvas = document.createElement("canvas");
-  canvas.width = 320;
-  canvas.height = 72;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "rgba(17, 21, 26, 0.92)";
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 4;
-
-  const r = 10;
-  const x = 6;
-  const y = 6;
-  const w = canvas.width - 12;
-  const h = canvas.height - 12;
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = color;
-  ctx.font = "800 22px system-ui, -apple-system, sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(label.toUpperCase(), canvas.width / 2, canvas.height / 2 + 1, w - 18);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
-  return tex;
-}
+import { eventArrowTexture } from "./textures";
 
 interface SlotRefs {
   root: THREE.Group | null;
@@ -59,8 +14,14 @@ interface SlotRefs {
   coneMat: THREE.MeshStandardMaterial | null;
   shaftMat: THREE.MeshStandardMaterial | null;
   labelMat: THREE.SpriteMaterial | null;
-  lastKey: string;
+  lastKind: string;
+  lastLabel: string;
 }
+
+const _uniqueTargets: EventTarget[] = [];
+const ARROW_RING_GEO = new THREE.RingGeometry(0.42, 0.56, 24);
+const ARROW_CONE_GEO = new THREE.ConeGeometry(0.32, 0.54, 6);
+const ARROW_SHAFT_GEO = new THREE.CylinderGeometry(0.09, 0.09, 0.5, 6);
 
 function makeSlotRefs(): SlotRefs {
   return {
@@ -71,7 +32,8 @@ function makeSlotRefs(): SlotRefs {
     coneMat: null,
     shaftMat: null,
     labelMat: null,
-    lastKey: "",
+    lastKind: "",
+    lastLabel: "",
   };
 }
 
@@ -82,15 +44,6 @@ export function EventArrowView({ lowFx, splitActive }: { lowFx: boolean; splitAc
     makeSlotRefs(),
     makeSlotRefs(),
   ]);
-  const texCache = useRef<Map<string, THREE.CanvasTexture>>(new Map());
-
-  useEffect(() => {
-    const cache = texCache.current;
-    return () => {
-      for (const tex of cache.values()) tex.dispose();
-      cache.clear();
-    };
-  }, []);
 
   const applySlot = useCallback(
     (slotIdx: number, target: EventTarget | null, elapsed: number, reduced: boolean) => {
@@ -117,9 +70,9 @@ export function EventArrowView({ lowFx, splitActive }: { lowFx: boolean; splitAc
         s.ring.scale.set(ringScale, ringScale, 1);
       }
 
-      const key = `${target.kind}:${target.label}`;
-      if (s.lastKey !== key) {
-        s.lastKey = key;
+      if (s.lastKind !== target.kind || s.lastLabel !== target.label) {
+        s.lastKind = target.kind;
+        s.lastLabel = target.label;
         s.ringMat?.color.set(color);
         if (s.coneMat) {
           s.coneMat.color.set(color);
@@ -130,15 +83,8 @@ export function EventArrowView({ lowFx, splitActive }: { lowFx: boolean; splitAc
           s.shaftMat.emissive.set(color);
         }
         if (s.labelMat) {
-          let tex = texCache.current.get(key);
-          if (!tex) {
-            const created = createLabelTexture(target.label, color);
-            if (created) {
-              texCache.current.set(key, created);
-              tex = created;
-            }
-          }
-          if (tex) {
+          const tex = eventArrowTexture(target.label, color);
+          if (tex && s.labelMat.map !== tex) {
             s.labelMat.map = tex;
             s.labelMat.needsUpdate = true;
           }
@@ -170,6 +116,8 @@ export function EventArrowView({ lowFx, splitActive }: { lowFx: boolean; splitAc
     };
   }, [applySplitViewer]);
 
+  const didSync = useRef(false);
+
   useFrame((state) => {
     const g = runtime.game;
     if (!g) {
@@ -177,6 +125,8 @@ export function EventArrowView({ lowFx, splitActive }: { lowFx: boolean; splitAc
       return;
     }
     if (splitActive || runtime.splitActive) return;
+    if (didSync.current && !runtime.sceneActive) return;
+    didSync.current = true;
 
     const elapsed = state.clock.elapsedTime;
     const reduced = lowFx || g.extra.reduced;
@@ -195,18 +145,24 @@ export function EventArrowView({ lowFx, splitActive }: { lowFx: boolean; splitAc
       return;
     }
 
-    const unique: EventTarget[] = [];
-    const seen = new Set<string>();
-    for (const p of g.players) {
-      const t = eventTargets(g, p.id);
+    _uniqueTargets.length = 0;
+    for (let i = 0; i < g.players.length; i++) {
+      const t = eventTargets(g, g.players[i]!.id);
       if (!t) continue;
-      const sig = `${t.kind}:${Math.round(t.x * 10)}:${Math.round(t.z * 10)}`;
-      if (seen.has(sig)) continue;
-      seen.add(sig);
-      unique.push(t);
+      const rx = Math.round(t.x * 10);
+      const rz = Math.round(t.z * 10);
+      let dup = false;
+      for (let j = 0; j < _uniqueTargets.length; j++) {
+        const u = _uniqueTargets[j]!;
+        if (u.kind === t.kind && Math.round(u.x * 10) === rx && Math.round(u.z * 10) === rz) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) _uniqueTargets.push(t);
     }
     for (let i = 0; i < 4; i++) {
-      applySlot(i, unique[i] ?? null, elapsed, reduced);
+      applySlot(i, _uniqueTargets[i] ?? null, elapsed, reduced);
     }
   });
 
@@ -227,8 +183,8 @@ export function EventArrowView({ lowFx, splitActive }: { lowFx: boolean; splitAc
             }}
             position={[0, 0.04, 0]}
             rotation-x={-Math.PI / 2}
+            geometry={ARROW_RING_GEO}
           >
-            <ringGeometry args={[0.42, 0.56, 24]} />
             <meshBasicMaterial
               ref={(el) => {
                 slots.current[i]!.ringMat = el;
@@ -246,8 +202,7 @@ export function EventArrowView({ lowFx, splitActive }: { lowFx: boolean; splitAc
             }}
             position={[0, 2.35, 0]}
           >
-            <mesh position={[0, -0.25, 0]} rotation-x={Math.PI}>
-              <coneGeometry args={[0.32, 0.54, 6]} />
+            <mesh position={[0, -0.25, 0]} rotation-x={Math.PI} geometry={ARROW_CONE_GEO}>
               <meshStandardMaterial
                 ref={(el) => {
                   slots.current[i]!.coneMat = el;
@@ -260,8 +215,7 @@ export function EventArrowView({ lowFx, splitActive }: { lowFx: boolean; splitAc
                 toneMapped={false}
               />
             </mesh>
-            <mesh position={[0, 0.24, 0]}>
-              <cylinderGeometry args={[0.09, 0.09, 0.5, 6]} />
+            <mesh position={[0, 0.24, 0]} geometry={ARROW_SHAFT_GEO}>
               <meshStandardMaterial
                 ref={(el) => {
                   slots.current[i]!.shaftMat = el;

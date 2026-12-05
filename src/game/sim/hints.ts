@@ -367,7 +367,267 @@ export function playerHint(g: Game, p: Player, localControls = false): string {
   if (g.tiles.some((t) => (t.kind === "conveyor" || t.kind === "spawner") && !!t.item))
     return "Pegue matéria-prima na esteira";
   for (const it of g.items.values()) if (it.onFloor) return "Pegue o item caído no chão";
+  if (g.extra.modules.kanban >= 2 && g.extra.kanban.paused) {
+    return "Linha no limite de WIP — processe as peças na linha";
+  }
   return "Espere a esteira trazer matéria-prima";
+}
+
+const KANBAN_RAW_TO_COMPONENT: Record<RawKind, ComponentKind> = {
+  chapa: "carcaca",
+  placa: "placa_soldada",
+  bateria: "bateria",
+};
+
+const KANBAN_COMPONENT_TO_RAW: Record<ComponentKind, RawKind> = {
+  carcaca: "chapa",
+  placa_soldada: "placa",
+  bateria: "bateria",
+};
+
+function compareKanbanOrders(
+  a: { vip: boolean; timeLeft: number; id: number },
+  b: { vip: boolean; timeLeft: number; id: number },
+) {
+  if (a.vip !== b.vip) return a.vip ? -1 : 1;
+  if (a.timeLeft !== b.timeLeft) return a.timeLeft - b.timeLeft;
+  return a.id - b.id;
+}
+
+/**
+ * Pure read-only snapshot for the Phase 1 Kanban HUD board.
+ * Returns undefined when Kanban upgrade is level 0 or when playing Warehouse mode.
+ */
+export function kanbanBoardState(g: Game): KanbanBoardState | undefined {
+  if (g.level.mode && g.level.mode !== "production") return undefined;
+  const level = Math.max(0, Math.min(3, g.extra.modules.kanban));
+  if (level < 1) return undefined;
+
+  const sortedOrders = [...g.orders].sort(compareKanbanOrders);
+  const assigned = new Map<number, KanbanOrderColumn>();
+
+  const dockItemIds = new Set<number>();
+  const dockEntries: { orderId: number; product?: ProductKind; label?: LabelColor | null }[] = [];
+  for (const d of g.extra.docks) {
+    for (const c of d.cargo) {
+      dockItemIds.add(c.item.id);
+      dockEntries.push({
+        orderId: c.orderId,
+        product: c.item.product,
+        label: c.item.label,
+      });
+    }
+  }
+
+  // 1. Dock cargo -> Embalado (exact orderId on host, product+label fallback on guest where orderId === 0)
+  for (const entry of dockEntries) {
+    if (entry.orderId > 0) {
+      const byId = sortedOrders.find((o) => !assigned.has(o.id) && o.id === entry.orderId);
+      if (byId) {
+        assigned.set(byId.id, "embalado");
+        continue;
+      }
+    }
+    if (!entry.product) continue;
+    const byMatch = sortedOrders.find(
+      (o) =>
+        !assigned.has(o.id) &&
+        o.product === entry.product &&
+        (!entry.label || o.color === entry.label),
+    );
+    if (byMatch) assigned.set(byMatch.id, "embalado");
+  }
+
+  // 2. Boxes outside docks -> Embalado (labelled matching boxes first, then unlabelled boxes)
+  const boxes = [...g.items.values()]
+    .filter((it) => it.kind === "caixa" && !dockItemIds.has(it.id))
+    .sort((a, b) => (b.label ? 1 : 0) - (a.label ? 1 : 0));
+  for (const box of boxes) {
+    if (!box.product) continue;
+    const match = sortedOrders.find(
+      (o) =>
+        !assigned.has(o.id) && o.product === box.product && (!box.label || o.color === box.label),
+    );
+    if (match) assigned.set(match.id, "embalado");
+  }
+
+  // 3. Items actively being processed/carried (not sitting untouched on belt/spawner) -> Em produção
+  const beltItemIds = new Set<number>();
+  for (const t of g.tiles) {
+    if ((t.kind === "conveyor" || t.kind === "spawner") && t.item) {
+      beltItemIds.add(t.item.id);
+    }
+  }
+
+  const finishedProducts: ProductKind[] = [];
+  const compPool: Record<ComponentKind, number> = {
+    carcaca: 0,
+    placa_soldada: 0,
+    bateria: 0,
+  };
+  for (const it of g.items.values()) {
+    if (
+      dockItemIds.has(it.id) ||
+      beltItemIds.has(it.id) ||
+      it.kind === "sucata" ||
+      it.kind === "caixa"
+    ) {
+      continue;
+    }
+    if (isProduct(it.kind)) {
+      finishedProducts.push(it.kind);
+    } else if (it.kind === "chapa" || it.kind === "carcaca") {
+      compPool.carcaca++;
+    } else if (it.kind === "placa" || it.kind === "placa_soldada") {
+      compPool.placa_soldada++;
+    } else if (it.kind === "bateria") {
+      compPool.bateria++;
+    }
+  }
+
+  for (const prod of finishedProducts) {
+    const match = sortedOrders.find((o) => !assigned.has(o.id) && o.product === prod);
+    if (match) assigned.set(match.id, "em_producao");
+  }
+
+  for (const o of sortedOrders) {
+    if (assigned.has(o.id)) continue;
+    const [c1, c2] = RECIPES[o.product];
+    let used = 0;
+    if (compPool[c1] > 0) {
+      compPool[c1]--;
+      used++;
+    }
+    if (compPool[c2] > 0) {
+      compPool[c2]--;
+      used++;
+    }
+    if (used > 0) assigned.set(o.id, "em_producao");
+  }
+
+  const cards: KanbanOrderCard[] = sortedOrders.map((o) => ({
+    id: o.id,
+    product: o.product,
+    color: o.color,
+    timeLeft: Math.max(0, o.timeLeft),
+    total: Math.max(1, o.total),
+    vip: o.vip,
+    column: assigned.get(o.id) ?? "a_fazer",
+  }));
+
+  return {
+    level,
+    wip: g.extra.kanban.wip,
+    wipLimit: T.KANBAN_WIP_LIMIT,
+    paused: g.extra.kanban.paused,
+    starving: g.extra.kanban.starving,
+    needed: g.extra.kanban.needed,
+    cards,
+    deliveredTotal: g.stats.delivered,
+    deliveredByProduct: { ...g.stats.deliveredByProduct },
+  };
+}
+
+/**
+ * Kanban level 3 read-only shortage indicator for a 3D station tile.
+ * Returns the missing ItemKind to display above an empty/waiting station, or null.
+ */
+export function stationMissingItem(g: Game, tile: Tile): ItemKind | null {
+  if (g.phase !== "playing") return null;
+  if (g.level.mode && g.level.mode !== "production") return null;
+  if (g.extra.modules.kanban < 3) return null;
+  if (tile.kind !== "press" && tile.kind !== "weld" && tile.kind !== "assembly") return null;
+  if (tile.state === "jammed") return null;
+
+  const dockItemIds = new Set<number>();
+  const dockOrderIds = new Set<number>();
+  const dockFallbackEntries: { product?: ProductKind; label?: LabelColor | null }[] = [];
+  for (const d of g.extra.docks) {
+    for (const c of d.cargo) {
+      dockItemIds.add(c.item.id);
+      if (c.orderId > 0) dockOrderIds.add(c.orderId);
+      else dockFallbackEntries.push({ product: c.item.product, label: c.item.label });
+    }
+  }
+
+  const remainingOrders = g.orders.filter((o) => !dockOrderIds.has(o.id)).sort(compareKanbanOrders);
+  for (const entry of dockFallbackEntries) {
+    if (!entry.product) continue;
+    const idx = remainingOrders.findIndex(
+      (o) => o.product === entry.product && (!entry.label || o.color === entry.label),
+    );
+    if (idx >= 0) remainingOrders.splice(idx, 1);
+  }
+
+  const readyBoxes: Item[] = [];
+  const rawStock: Record<RawKind, number> = { chapa: 0, placa: 0, bateria: 0 };
+  for (const it of g.items.values()) {
+    if (it.kind === "sucata" || dockItemIds.has(it.id)) continue;
+    if (it.kind === "caixa" || isProduct(it.kind)) {
+      readyBoxes.push(it);
+    } else if (it.kind === "chapa" || it.kind === "carcaca") {
+      rawStock.chapa++;
+    } else if (it.kind === "placa" || it.kind === "placa_soldada") {
+      rawStock.placa++;
+    } else if (it.kind === "bateria") {
+      rawStock.bateria++;
+    }
+  }
+
+  readyBoxes.sort((a, b) => (b.label ? 1 : 0) - (a.label ? 1 : 0));
+  for (const box of readyBoxes) {
+    const product = box.kind === "caixa" ? box.product : (box.kind as ProductKind);
+    if (!product) continue;
+    const matchIdx = remainingOrders.findIndex(
+      (o) => o.product === product && (!box.label || o.color === box.label),
+    );
+    if (matchIdx >= 0) remainingOrders.splice(matchIdx, 1);
+  }
+  if (remainingOrders.length === 0) return null;
+
+  const totalNeed: Record<RawKind, number> = { chapa: 0, placa: 0, bateria: 0 };
+  for (const o of remainingOrders) {
+    for (const comp of RECIPES[o.product]) {
+      totalNeed[KANBAN_COMPONENT_TO_RAW[comp]]++;
+    }
+  }
+  const totalDeficit: Record<RawKind, number> = {
+    chapa: Math.max(0, totalNeed.chapa - rawStock.chapa),
+    placa: Math.max(0, totalNeed.placa - rawStock.placa),
+    bateria: Math.max(0, totalNeed.bateria - rawStock.bateria),
+  };
+
+  if (tile.kind === "press") {
+    return !tile.item && totalDeficit.chapa > 0 ? "chapa" : null;
+  }
+  if (tile.kind === "weld") {
+    return !tile.item && totalDeficit.placa > 0 ? "placa" : null;
+  }
+
+  // Assembly bench
+  if (tile.item && isProduct(tile.item.kind)) return null;
+  if (tile.item && tile.item2) return null;
+  const present = tile.item ?? tile.item2;
+  if (present) {
+    if (!isComponent(present.kind)) return null;
+    for (const o of remainingOrders) {
+      const [a, b] = RECIPES[o.product];
+      if (present.kind !== a && present.kind !== b) continue;
+      const other = present.kind === a ? b : a;
+      if (totalDeficit[KANBAN_COMPONENT_TO_RAW[other]] > 0) return other;
+    }
+    return null;
+  }
+
+  if (g.extra.kanban.needed && totalDeficit[g.extra.kanban.needed] > 0) {
+    return KANBAN_RAW_TO_COMPONENT[g.extra.kanban.needed];
+  }
+  for (const o of remainingOrders) {
+    for (const comp of RECIPES[o.product]) {
+      if (totalDeficit[KANBAN_COMPONENT_TO_RAW[comp]] > 0) return comp;
+    }
+  }
+  return null;
 }
 
 /** What the HUD shows this frame: at most one team warning, plus one step per player. */

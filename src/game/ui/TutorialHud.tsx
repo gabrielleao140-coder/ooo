@@ -67,7 +67,9 @@ export function TutorialHud() {
           <div className="font-display text-sm font-black uppercase leading-tight text-foreground">
             {activeStep.title}
           </div>
-          <p className="mt-1 text-xs leading-snug text-muted-foreground">{activeStep.text}</p>
+          <p className="mt-1 whitespace-pre-line text-xs leading-snug text-muted-foreground">
+            {activeStep.text}
+          </p>
         </div>
       )}
 

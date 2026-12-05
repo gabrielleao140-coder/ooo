@@ -33,12 +33,15 @@ import {
   zoneCenter,
   type ZoneId,
 } from "../sim/warehouseWorld";
+import { freezeStaticTransform, freezeSubtree, mergeColoredBoxes, mergeGeometryParts } from "./geometryMerge";
 import {
   concreteTexture,
+  fefoBadgeTexture,
   floorBadgeTexture,
   grainTexture,
   palletSideTexture,
   signTexture,
+  vehiclePromptTexture,
 } from "./textures";
 import { Instances, WarehouseWorld, type Part } from "./WarehouseWorld";
 import { runtime } from "./runtime";
@@ -55,27 +58,167 @@ const ZONE_COLORS: Record<ZoneId, string> = {
   expedicao: MODAL_COLORS.rodoviario,
 };
 
-function BoxPart({
-  position,
-  size,
-  color = STEEL,
-  roughness = 0.65,
-}: {
-  position: [number, number, number];
-  size: [number, number, number];
-  color?: string;
-  roughness?: number;
-}) {
-  return (
-    <mesh position={position} castShadow receiveShadow>
-      <boxGeometry args={size} />
-      <meshStandardMaterial
-        color={color}
-        roughness={roughness}
-        metalness={color === STEEL ? 0.45 : 0.05}
-      />
-    </mesh>
-  );
+const UNIT_PLANE_GEO = new THREE.PlaneGeometry(1, 1);
+const FLOOR_OVERLAY_MATS = new Map<string, THREE.MeshStandardMaterial>();
+function getFloorOverlayMat(color: string, opacity: number): THREE.MeshStandardMaterial {
+  const key = `${color}:${opacity}`;
+  let m = FLOOR_OVERLAY_MATS.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity });
+    FLOOR_OVERLAY_MATS.set(key, m);
+  }
+  return m;
+}
+
+const GUIDE_RING_GEO = new THREE.RingGeometry(0.45, 0.65, 24);
+const BAY_PLANE_GEO = new THREE.PlaneGeometry(1.08, 0.98);
+const PALLET_RING_GEO = new THREE.RingGeometry(0.52, 0.72, 28);
+const PALLET_RING_MAT = new THREE.MeshBasicMaterial({
+  color: "#3ecf8e",
+  transparent: true,
+  opacity: 0.95,
+});
+const GUIDE_LINE_GEO = new THREE.BoxGeometry(0.14, 0.015, 1);
+const CHEVRON_GEO = new THREE.ConeGeometry(0.22, 0.34, 3);
+const FEFO_RING_GEO = new THREE.RingGeometry(0.56, 0.78, 28);
+const FEFO_RING_MAT = new THREE.MeshBasicMaterial({
+  color: "#38bdf8",
+  transparent: true,
+  opacity: 0.92,
+});
+
+// Shared CargoView geometries & materials
+const PALLET_WOOD_GEO = mergeColoredBoxes([
+  { x: 0, y: -0.11, z: 0, w: 0.9, h: 0.14, d: 0.8, color: WOOD },
+  { x: -0.3, y: -0.2, z: 0, w: 0.14, h: 0.12, d: 0.75, color: "#6c4b32" },
+  { x: 0, y: -0.2, z: 0, w: 0.14, h: 0.12, d: 0.75, color: "#6c4b32" },
+  { x: 0.3, y: -0.2, z: 0, w: 0.14, h: 0.12, d: 0.75, color: "#6c4b32" },
+]);
+const PALLET_WOOD_MAT = new THREE.MeshStandardMaterial({
+  vertexColors: true,
+  roughness: 0.65,
+  metalness: 0.05,
+});
+const PALLET_BOX_GEO = new THREE.BoxGeometry(0.76, 0.62, 0.66);
+const SMALL_BOX_GEO = new THREE.BoxGeometry(0.55, 0.5, 0.55);
+const CARGO_BOX_MAT = new THREE.MeshStandardMaterial({
+  color: BOX,
+  roughness: 0.65,
+  metalness: 0.05,
+});
+const SMALL_STRIP_GEO = new THREE.BoxGeometry(0.38, 0.22, 0.015);
+const PALLET_SIDES_GEO = (() => {
+  const frontBack = new THREE.PlaneGeometry(0.7, 0.48);
+  const leftRight = new THREE.PlaneGeometry(0.6, 0.48);
+  const g = mergeGeometryParts([
+    { geometry: frontBack, x: 0, y: 0.26, z: 0.338, ry: 0 },
+    { geometry: frontBack, x: 0, y: 0.26, z: -0.338, ry: Math.PI },
+    { geometry: leftRight, x: 0.388, y: 0.26, z: 0, ry: Math.PI / 2 },
+    { geometry: leftRight, x: -0.388, y: 0.26, z: 0, ry: -Math.PI / 2 },
+  ]);
+  frontBack.dispose();
+  leftRight.dispose();
+  return g;
+})();
+const PALLET_SIDE_MATS = new Map<ProductKind, THREE.MeshBasicMaterial>();
+function getPalletSideMat(product: ProductKind): THREE.MeshBasicMaterial {
+  let m = PALLET_SIDE_MATS.get(product);
+  if (!m) {
+    m = new THREE.MeshBasicMaterial({ map: palletSideTexture(product) });
+    PALLET_SIDE_MATS.set(product, m);
+  }
+  return m;
+}
+
+// MiniProductTop geometries & materials
+const MINI_FLASH_BODY_GEO = new THREE.CylinderGeometry(0.08, 0.08, 0.28, 10);
+const MINI_FLASH_HEAD_GEO = new THREE.CylinderGeometry(0.12, 0.08, 0.09, 10);
+const MINI_FLASH_LENS_GEO = new THREE.CircleGeometry(0.1, 10);
+const MINI_RADIO_BODY_GEO = new THREE.BoxGeometry(0.26, 0.18, 0.14);
+const MINI_RADIO_GRILL_GEO = new THREE.BoxGeometry(0.18, 0.11, 0.015);
+const MINI_RADIO_ANT_GEO = new THREE.CylinderGeometry(0.012, 0.015, 0.18, 6);
+const MINI_REMOTE_BODY_GEO = new THREE.BoxGeometry(0.3, 0.1, 0.18);
+const MINI_REMOTE_STICKS_GEO = (() => {
+  const s = new THREE.CylinderGeometry(0.032, 0.032, 0.03, 8);
+  const g = mergeGeometryParts([
+    { geometry: s, x: -0.08, y: 0.065, z: 0 },
+    { geometry: s, x: 0.08, y: 0.065, z: 0 },
+  ]);
+  s.dispose();
+  return g;
+})();
+const MINI_FLASH_MAT = new THREE.MeshStandardMaterial({
+  color: PRODUCT_COLORS.lanterna,
+  roughness: 0.35,
+});
+const MINI_FLASH_HEAD_MAT = new THREE.MeshStandardMaterial({
+  color: "#e2e8f0",
+  metalness: 0.5,
+  roughness: 0.3,
+});
+const MINI_FLASH_LENS_MAT = new THREE.MeshStandardMaterial({
+  color: "#fef08a",
+  emissive: "#fde047",
+  emissiveIntensity: 0.6,
+});
+const MINI_RADIO_MAT = new THREE.MeshStandardMaterial({
+  color: PRODUCT_COLORS.radio,
+  roughness: 0.35,
+});
+const MINI_DARK_MAT = new THREE.MeshStandardMaterial({ color: "#1e293b", roughness: 0.8 });
+const MINI_ANT_MAT = new THREE.MeshStandardMaterial({
+  color: "#94a3b8",
+  metalness: 0.6,
+  roughness: 0.3,
+});
+const MINI_REMOTE_MAT = new THREE.MeshStandardMaterial({
+  color: PRODUCT_COLORS.controle,
+  roughness: 0.35,
+});
+
+// JackView geometries & materials
+const JACK_BODY_GEO = (() => {
+  const tine = new THREE.BoxGeometry(0.13, 0.09, 1.25);
+  const base = new THREE.BoxGeometry(0.65, 0.35, 0.35);
+  const g = mergeGeometryParts([
+    { geometry: tine, x: -0.25, y: 0.12, z: 0.45 },
+    { geometry: tine, x: 0.25, y: 0.12, z: 0.45 },
+    { geometry: base, x: 0, y: 0.28, z: -0.15 },
+  ]);
+  tine.dispose();
+  base.dispose();
+  return g;
+})();
+const JACK_POLE_GEO = new THREE.BoxGeometry(0.07, 1.25, 0.07);
+const JACK_GRIP_GEO = new THREE.BoxGeometry(0.55, 0.08, 0.08);
+const JACK_WHEELS_GEO = (() => {
+  const w = new THREE.CylinderGeometry(0.13, 0.13, 0.09, 10);
+  const g = mergeGeometryParts([
+    { geometry: w, x: -0.3, y: 0.18, z: -0.25, rz: Math.PI / 2 },
+    { geometry: w, x: 0.3, y: 0.18, z: -0.25, rz: Math.PI / 2 },
+  ]);
+  w.dispose();
+  return g;
+})();
+const JACK_STEEL_MAT = new THREE.MeshStandardMaterial({
+  color: STEEL,
+  roughness: 0.65,
+  metalness: 0.45,
+});
+const JACK_GRIP_MAT = new THREE.MeshStandardMaterial({
+  color: "#20272b",
+  roughness: 0.65,
+  metalness: 0.05,
+});
+const JACK_WHEEL_MAT = new THREE.MeshStandardMaterial({ color: "#171b1d" });
+const JACK_COLOR_MATS = new Map<string, THREE.MeshStandardMaterial>();
+function getJackColorMat(color: string): THREE.MeshStandardMaterial {
+  let m = JACK_COLOR_MATS.get(color);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness: 0.65, metalness: 0.05 });
+    JACK_COLOR_MATS.set(color, m);
+  }
+  return m;
 }
 
 function AreaSign({
@@ -91,7 +234,7 @@ function AreaSign({
 }) {
   const texture = useMemo(() => signTexture(text, "#1b2429", color), [text, color]);
   return (
-    <sprite position={position} scale={[width, width * 0.28, 1]}>
+    <sprite ref={freezeStaticTransform} position={position} scale={[width, width * 0.28, 1]}>
       <spriteMaterial map={texture} transparent depthWrite={false} />
     </sprite>
   );
@@ -115,8 +258,13 @@ function FloorBadge({
     [letter, subtitle, color],
   );
   return (
-    <mesh rotation-x={-Math.PI / 2} position={position}>
-      <planeGeometry args={[size, size]} />
+    <mesh
+      ref={freezeStaticTransform}
+      rotation-x={-Math.PI / 2}
+      position={position}
+      scale={[size, size, 1]}
+      geometry={UNIT_PLANE_GEO}
+    >
       <meshBasicMaterial map={texture} transparent depthWrite={false} />
     </mesh>
   );
@@ -211,14 +359,19 @@ function WarehouseShell({ splitActive }: { splitActive: boolean }) {
 
   return (
     <group>
-      <mesh rotation-x={-Math.PI / 2} position={[hallCenterX, -0.02, hallCenterZ]} receiveShadow>
+      <mesh
+        ref={freezeStaticTransform}
+        rotation-x={-Math.PI / 2}
+        position={[hallCenterX, -0.02, hallCenterZ]}
+        receiveShadow
+      >
         <planeGeometry args={[hallW, hallD]} />
         <meshStandardMaterial map={floor} color="#9aa7a8" roughnessMap={grain} roughness={0.95} />
       </mesh>
       <WarehouseWorld splitActive={splitActive} />
       <Instances parts={parts} />
       {/* Painel de vidro panorâmico ao longo da parede leste */}
-      <mesh position={[HALL_WALL.east, 1.56, hallCenterZ]}>
+      <mesh ref={freezeStaticTransform} position={[HALL_WALL.east, 1.56, hallCenterZ]}>
         <boxGeometry args={[0.06, 2.22, hallD - 0.3]} />
         <meshStandardMaterial
           color="#bfe8f7"
@@ -236,10 +389,14 @@ function WarehouseShell({ splitActive }: { splitActive: boolean }) {
         const color = ZONE_COLORS[zone.id];
         return (
           <group key={zone.id}>
-            <mesh rotation-x={-Math.PI / 2} position={[center.x, 0.012, center.z]}>
-              <planeGeometry args={[w, d]} />
-              <meshStandardMaterial color={color} transparent opacity={0.14} />
-            </mesh>
+            <mesh
+              ref={freezeStaticTransform}
+              rotation-x={-Math.PI / 2}
+              position={[center.x, 0.012, center.z]}
+              scale={[w, d, 1]}
+              geometry={UNIT_PLANE_GEO}
+              material={getFloorOverlayMat(color, 0.14)}
+            />
             <AreaSign
               text={zone.name.toUpperCase()}
               color={color}
@@ -253,10 +410,14 @@ function WarehouseShell({ splitActive }: { splitActive: boolean }) {
         const cx = (block.cols[0] + block.cols[1]) / 2;
         return (
           <group key={block.product}>
-            <mesh rotation-x={-Math.PI / 2} position={[cx, 0.014, block.depths[1]]}>
-              <planeGeometry args={[2.5, 4.6]} />
-              <meshStandardMaterial color={block.color} transparent opacity={0.22} />
-            </mesh>
+            <mesh
+              ref={freezeStaticTransform}
+              rotation-x={-Math.PI / 2}
+              position={[cx, 0.014, block.depths[1]]}
+              scale={[2.5, 4.6, 1]}
+              geometry={UNIT_PLANE_GEO}
+              material={getFloorOverlayMat(block.color, 0.22)}
+            />
             <FloorBadge
               letter={block.letter}
               subtitle={PRODUCT_LABEL[block.product].toUpperCase()}
@@ -280,10 +441,14 @@ function WarehouseShell({ splitActive }: { splitActive: boolean }) {
         const midX = (ZONES.portaPaletes.x0 + ZONES.portaPaletes.x1) / 2;
         return (
           <group key={corridor.product}>
-            <mesh rotation-x={-Math.PI / 2} position={[midX, 0.014, midZ]}>
-              <planeGeometry args={[ZONES.portaPaletes.x1 - ZONES.portaPaletes.x0 + 0.5, 2.7]} />
-              <meshStandardMaterial color={corridor.color} transparent opacity={0.2} />
-            </mesh>
+            <mesh
+              ref={freezeStaticTransform}
+              rotation-x={-Math.PI / 2}
+              position={[midX, 0.014, midZ]}
+              scale={[ZONES.portaPaletes.x1 - ZONES.portaPaletes.x0 + 0.5, 2.7, 1]}
+              geometry={UNIT_PLANE_GEO}
+              material={getFloorOverlayMat(corridor.color, 0.2)}
+            />
             <FloorBadge
               letter={letter}
               subtitle={corridor.colorName.toUpperCase()}
@@ -311,6 +476,13 @@ function WarehouseShell({ splitActive }: { splitActive: boolean }) {
   );
 }
 
+function findJackOwner(jacks: readonly PalletJack[]): number {
+  for (let i = 0; i < jacks.length; i++) {
+    if (jacks[i]!.owner >= 0) return jacks[i]!.owner;
+  }
+  return -1;
+}
+
 function TargetHighlight() {
   const guideRoot = useRef<THREE.Group>(null);
   const guideMat = useRef<THREE.MeshBasicMaterial>(null);
@@ -336,8 +508,8 @@ function TargetHighlight() {
       if (g.logistics.forklift.driver >= 0) {
         idx = g.logistics.forklift.driver;
       } else {
-        const jackOwner = g.logistics.jacks.find((j) => j.owner >= 0)?.owner;
-        idx = jackOwner !== undefined && jackOwner >= 0 ? jackOwner : 0;
+        const jackOwner = findJackOwner(g.logistics.jacks);
+        idx = jackOwner >= 0 ? jackOwner : 0;
       }
     }
     const target = targetAlignmentInfo(g, idx);
@@ -379,28 +551,26 @@ function TargetHighlight() {
     };
   }, [applyForViewer]);
 
+  const didSync = useRef(false);
   useFrame((state) => {
+    if (didSync.current && !runtime.sceneActive) return;
+    didSync.current = true;
     if (!runtime.splitActive) applyForViewer(useUI.getState().viewPlayer, state.clock.elapsedTime);
   });
   return (
     <group>
       <group ref={guideRoot} visible={false}>
-        <mesh rotation-x={-Math.PI / 2}>
-          <ringGeometry args={[0.45, 0.65, 24]} />
+        <mesh rotation-x={-Math.PI / 2} geometry={GUIDE_RING_GEO}>
           <meshBasicMaterial ref={guideMat} color="#3ecf8e" transparent opacity={0.72} />
         </mesh>
       </group>
       <group ref={bayRoot} visible={false}>
-        <mesh rotation-x={-Math.PI / 2}>
-          <planeGeometry args={[1.08, 0.98]} />
+        <mesh rotation-x={-Math.PI / 2} geometry={BAY_PLANE_GEO}>
           <meshBasicMaterial ref={bayMat} color="#3ecf8e" transparent opacity={0.24} />
         </mesh>
       </group>
       <group ref={palletRing} visible={false}>
-        <mesh rotation-x={-Math.PI / 2}>
-          <ringGeometry args={[0.52, 0.72, 28]} />
-          <meshBasicMaterial color="#3ecf8e" transparent opacity={0.95} />
-        </mesh>
+        <mesh rotation-x={-Math.PI / 2} geometry={PALLET_RING_GEO} material={PALLET_RING_MAT} />
       </group>
     </group>
   );
@@ -428,8 +598,8 @@ function FloorGuideLine() {
     if (!runtime.splitActive && ui.onlineRole === null) {
       if (g.logistics.forklift.driver >= 0) idx = g.logistics.forklift.driver;
       else {
-        const jackOwner = g.logistics.jacks.find((j) => j.owner >= 0)?.owner;
-        idx = jackOwner !== undefined && jackOwner >= 0 ? jackOwner : 0;
+        const jackOwner = findJackOwner(g.logistics.jacks);
+        idx = jackOwner >= 0 ? jackOwner : 0;
       }
     }
     const target = targetAlignmentInfo(g, idx);
@@ -475,14 +645,16 @@ function FloorGuideLine() {
     };
   }, [applyForViewer]);
 
+  const didSync = useRef(false);
   useFrame((state) => {
+    if (didSync.current && !runtime.sceneActive) return;
+    didSync.current = true;
     if (!runtime.splitActive) applyForViewer(useUI.getState().viewPlayer, state.clock.elapsedTime);
   });
 
   return (
     <group>
-      <mesh ref={lineMesh} visible={false}>
-        <boxGeometry args={[0.14, 0.015, 1]} />
+      <mesh ref={lineMesh} visible={false} geometry={GUIDE_LINE_GEO}>
         <meshBasicMaterial ref={lineMat} color="#3ecf8e" transparent opacity={0.55} />
       </mesh>
       {Array.from({ length: CHEVRON_COUNT }, (_, i) => (
@@ -492,8 +664,8 @@ function FloorGuideLine() {
             chevrons.current[i] = el;
           }}
           visible={false}
+          geometry={CHEVRON_GEO}
         >
-          <coneGeometry args={[0.22, 0.34, 3]} />
           <meshBasicMaterial
             ref={(m) => {
               chevMats.current[i] = m;
@@ -511,30 +683,25 @@ function FloorGuideLine() {
 function FefoHighlight() {
   const ring = useRef<THREE.Mesh>(null);
   const sprite = useRef<THREE.Sprite>(null);
-  const lastMode = useRef<string>("");
-  const badge = useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 360;
-    canvas.height = 96;
-    const ctx = canvas.getContext("2d");
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    return { canvas, ctx, texture };
-  }, []);
-  useEffect(() => () => badge.texture.dispose(), [badge]);
+  const spriteMat = useRef<THREE.SpriteMaterial>(null);
+  const lastStored = useRef<boolean | null>(null);
 
+  const didSync = useRef(false);
   useFrame((state) => {
     const g = runtime.game;
     const r = ring.current;
     const sp = sprite.current;
     if (!g || !r || !sp) return;
+    if (didSync.current && !runtime.sceneActive) return;
+    if (g.level.mode !== "warehouse") return;
     const info = fefoHighlightCargo(g);
     if (!info) {
-      r.visible = false;
-      sp.visible = false;
+      if (r.visible) r.visible = false;
+      if (sp.visible) sp.visible = false;
+      didSync.current = true;
       return;
     }
+    didSync.current = true;
     const pulse = g.extra.reduced ? 1 : 1 + Math.sin(state.clock.elapsedTime * 5.5) * 0.1;
     r.visible = true;
     r.position.set(info.x, 0.055, info.z);
@@ -542,40 +709,24 @@ function FefoHighlight() {
 
     sp.visible = true;
     sp.position.set(info.x, info.y + 1.15, info.z);
-    const sig = `${info.storedOnce ? "ship" : "store"}:${info.product}`;
-    if (lastMode.current !== sig && badge.ctx) {
-      lastMode.current = sig;
-      const { ctx, canvas, texture } = badge;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "rgba(12, 24, 34, 0.94)";
-      ctx.beginPath();
-      ctx.roundRect(6, 6, canvas.width - 12, canvas.height - 12, 16);
-      ctx.fill();
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 6;
-      ctx.stroke();
-      ctx.fillStyle = "#38bdf8";
-      ctx.font = '900 32px "Inter", system-ui, sans-serif';
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(
-        info.storedOnce ? "1º FEFO · EXPEDIR" : "1º FEFO · ARMAZENAR",
-        canvas.width / 2,
-        canvas.height / 2 + 2,
-        canvas.width - 28,
-      );
-      texture.needsUpdate = true;
+    if (lastStored.current !== info.storedOnce && spriteMat.current) {
+      lastStored.current = info.storedOnce;
+      spriteMat.current.map = fefoBadgeTexture(info.storedOnce);
+      spriteMat.current.needsUpdate = true;
     }
   });
 
   return (
     <group>
-      <mesh ref={ring} rotation-x={-Math.PI / 2} visible={false}>
-        <ringGeometry args={[0.56, 0.78, 28]} />
-        <meshBasicMaterial color="#38bdf8" transparent opacity={0.92} />
-      </mesh>
+      <mesh
+        ref={ring}
+        rotation-x={-Math.PI / 2}
+        visible={false}
+        geometry={FEFO_RING_GEO}
+        material={FEFO_RING_MAT}
+      />
       <sprite ref={sprite} visible={false} scale={[1.85, 0.48, 1]} renderOrder={9}>
-        <spriteMaterial map={badge.texture} transparent depthWrite={false} />
+        <spriteMaterial ref={spriteMat} transparent depthWrite={false} />
       </sprite>
     </group>
   );
@@ -583,102 +734,60 @@ function FefoHighlight() {
 
 function VehicleContextPrompt() {
   const sprite = useRef<THREE.Sprite>(null);
-  const lastKey = useRef("");
-  const badge = useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 640;
-    canvas.height = 112;
-    const ctx = canvas.getContext("2d");
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    return { canvas, ctx, texture };
-  }, []);
+  const spriteMat = useRef<THREE.SpriteMaterial>(null);
+  const lastTone = useRef("");
+  const lastPromptText = useRef("");
 
-  useEffect(() => {
-    return () => {
-      badge.texture.dispose();
-    };
-  }, [badge]);
-
-  const applyForViewer = useCallback(
-    (viewerIdx: number) => {
-      const g = runtime.game;
-      const sp = sprite.current;
-      if (!g || !sp) return;
-      const ui = useUI.getState();
-      if (g.level.mode !== "warehouse" || ui.screen !== "game" || ui.paused || ui.tutorial) {
-        sp.visible = false;
-        return;
-      }
-      let idx = viewerIdx;
-      if (!runtime.splitActive && ui.onlineRole === null) {
-        if (g.logistics.forklift.driver >= 0) {
-          idx = g.logistics.forklift.driver;
-        } else {
-          const jackOwner = g.logistics.jacks.find((j) => j.owner >= 0)?.owner;
-          idx = jackOwner !== undefined && jackOwner >= 0 ? jackOwner : 0;
-        }
-      }
-      const prompt = warehouseVehiclePrompt(g, idx, ui.onlineRole !== null);
-      const w = g.logistics.workers[idx];
-      if (!prompt || !w) {
-        sp.visible = false;
-        return;
-      }
-      if (w.vehicle === "empilhadeira") {
-        const f = g.logistics.forklift;
-        sp.position.set(f.x + Math.sin(f.heading) * 1.35, 1.55, f.z + Math.cos(f.heading) * 1.35);
-      } else if (w.jack >= 0) {
-        const j = g.logistics.jacks[w.jack];
-        if (!j) {
-          sp.visible = false;
-          return;
-        }
-        sp.position.set(j.x + Math.sin(j.heading) * 0.4, 1.15, j.z + Math.cos(j.heading) * 0.4);
+  const applyForViewer = useCallback((viewerIdx: number) => {
+    const g = runtime.game;
+    const sp = sprite.current;
+    if (!g || !sp) return;
+    const ui = useUI.getState();
+    if (g.level.mode !== "warehouse" || ui.screen !== "game" || ui.paused || ui.tutorial) {
+      sp.visible = false;
+      return;
+    }
+    let idx = viewerIdx;
+    if (!runtime.splitActive && ui.onlineRole === null) {
+      if (g.logistics.forklift.driver >= 0) {
+        idx = g.logistics.forklift.driver;
       } else {
+        const jackOwner = findJackOwner(g.logistics.jacks);
+        idx = jackOwner >= 0 ? jackOwner : 0;
+      }
+    }
+    const prompt = warehouseVehiclePrompt(g, idx, ui.onlineRole !== null);
+    const w = g.logistics.workers[idx];
+    if (!prompt || !w) {
+      sp.visible = false;
+      return;
+    }
+    if (w.vehicle === "empilhadeira") {
+      const f = g.logistics.forklift;
+      sp.position.set(f.x + Math.sin(f.heading) * 1.35, 1.55, f.z + Math.cos(f.heading) * 1.35);
+    } else if (w.jack >= 0) {
+      const j = g.logistics.jacks[w.jack];
+      if (!j) {
         sp.visible = false;
         return;
       }
+      sp.position.set(j.x + Math.sin(j.heading) * 0.4, 1.15, j.z + Math.cos(j.heading) * 0.4);
+    } else {
+      sp.visible = false;
+      return;
+    }
 
-      const nextKey = `${prompt.tone}:${prompt.text}`;
-      if (lastKey.current !== nextKey && badge.ctx) {
-        lastKey.current = nextKey;
-        const { ctx, canvas, texture } = badge;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        const bg =
-          prompt.tone === "warn"
-            ? "rgba(38, 16, 20, 0.92)"
-            : prompt.tone === "ready"
-              ? "rgba(14, 34, 28, 0.92)"
-              : "rgba(22, 28, 34, 0.9)";
-        const border =
-          prompt.tone === "warn" ? "#ef4444" : prompt.tone === "ready" ? "#3ecf8e" : "#f2c230";
-        const fg =
-          prompt.tone === "warn" ? "#fecaca" : prompt.tone === "ready" ? "#a7f3d0" : "#f8fafc";
-
-        ctx.fillStyle = bg;
-        ctx.beginPath();
-        ctx.roundRect(10, 10, canvas.width - 20, canvas.height - 20, 20);
-        ctx.fill();
-        ctx.strokeStyle = border;
-        ctx.lineWidth = 6;
-        ctx.stroke();
-
-        ctx.fillStyle = fg;
-        ctx.font =
-          prompt.text.length > 34
-            ? '800 30px "Inter", system-ui, sans-serif'
-            : '800 34px "Inter", system-ui, sans-serif';
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(prompt.text, canvas.width / 2, canvas.height / 2 + 2, canvas.width - 52);
-        texture.needsUpdate = true;
-      }
-      sp.visible = true;
-    },
-    [badge],
-  );
+    if (
+      (lastTone.current !== prompt.tone || lastPromptText.current !== prompt.text) &&
+      spriteMat.current
+    ) {
+      lastTone.current = prompt.tone;
+      lastPromptText.current = prompt.text;
+      spriteMat.current.map = vehiclePromptTexture(prompt.tone, prompt.text);
+      spriteMat.current.needsUpdate = true;
+    }
+    sp.visible = true;
+  }, []);
 
   useEffect(() => {
     runtime.viewportHooks.add(applyForViewer);
@@ -687,13 +796,16 @@ function VehicleContextPrompt() {
     };
   }, [applyForViewer]);
 
+  const didSync = useRef(false);
   useFrame(() => {
+    if (didSync.current && !runtime.sceneActive) return;
+    didSync.current = true;
     if (!runtime.splitActive) applyForViewer(useUI.getState().viewPlayer);
   });
 
   return (
     <sprite ref={sprite} visible={false} scale={[2.15, 0.38, 1]} renderOrder={10}>
-      <spriteMaterial map={badge.texture} transparent depthWrite={false} depthTest={false} />
+      <spriteMaterial ref={spriteMat} transparent depthWrite={false} depthTest={false} />
     </sprite>
   );
 }
@@ -701,54 +813,44 @@ function VehicleContextPrompt() {
 function MiniProductTop({ product }: { product: ProductKind }) {
   if (product === "lanterna") {
     return (
-      <group position={[0, 0.64, 0]}>
-        <mesh rotation-z={Math.PI / 2} castShadow>
-          <cylinderGeometry args={[0.08, 0.08, 0.28, 10]} />
-          <meshStandardMaterial color={PRODUCT_COLORS.lanterna} roughness={0.35} />
-        </mesh>
-        <mesh position={[0.16, 0, 0]} rotation-z={Math.PI / 2}>
-          <cylinderGeometry args={[0.12, 0.08, 0.09, 10]} />
-          <meshStandardMaterial color="#e2e8f0" metalness={0.5} roughness={0.3} />
-        </mesh>
-        <mesh position={[0.21, 0, 0]} rotation-z={-Math.PI / 2}>
-          <circleGeometry args={[0.1, 10]} />
-          <meshStandardMaterial color="#fef08a" emissive="#fde047" emissiveIntensity={0.6} />
-        </mesh>
+      <group ref={freezeSubtree} position={[0, 0.64, 0]}>
+        <mesh
+          rotation-z={Math.PI / 2}
+          geometry={MINI_FLASH_BODY_GEO}
+          material={MINI_FLASH_MAT}
+        />
+        <mesh
+          position={[0.16, 0, 0]}
+          rotation-z={Math.PI / 2}
+          geometry={MINI_FLASH_HEAD_GEO}
+          material={MINI_FLASH_HEAD_MAT}
+        />
+        <mesh
+          position={[0.21, 0, 0]}
+          rotation-z={-Math.PI / 2}
+          geometry={MINI_FLASH_LENS_GEO}
+          material={MINI_FLASH_LENS_MAT}
+        />
       </group>
     );
   }
   if (product === "radio") {
     return (
-      <group position={[0, 0.66, 0]}>
-        <mesh castShadow>
-          <boxGeometry args={[0.26, 0.18, 0.14]} />
-          <meshStandardMaterial color={PRODUCT_COLORS.radio} roughness={0.35} />
-        </mesh>
-        <mesh position={[0, 0, 0.075]}>
-          <boxGeometry args={[0.18, 0.11, 0.015]} />
-          <meshStandardMaterial color="#1e293b" roughness={0.8} />
-        </mesh>
-        <mesh position={[0.09, 0.16, 0]}>
-          <cylinderGeometry args={[0.012, 0.015, 0.18, 6]} />
-          <meshStandardMaterial color="#94a3b8" metalness={0.6} roughness={0.3} />
-        </mesh>
+      <group ref={freezeSubtree} position={[0, 0.66, 0]}>
+        <mesh geometry={MINI_RADIO_BODY_GEO} material={MINI_RADIO_MAT} />
+        <mesh
+          position={[0, 0, 0.075]}
+          geometry={MINI_RADIO_GRILL_GEO}
+          material={MINI_DARK_MAT}
+        />
+        <mesh position={[0.09, 0.16, 0]} geometry={MINI_RADIO_ANT_GEO} material={MINI_ANT_MAT} />
       </group>
     );
   }
   return (
-    <group position={[0, 0.63, 0]}>
-      <mesh castShadow>
-        <boxGeometry args={[0.3, 0.1, 0.18]} />
-        <meshStandardMaterial color={PRODUCT_COLORS.controle} roughness={0.35} />
-      </mesh>
-      <mesh position={[-0.08, 0.065, 0]}>
-        <cylinderGeometry args={[0.032, 0.032, 0.03, 8]} />
-        <meshStandardMaterial color="#1e293b" />
-      </mesh>
-      <mesh position={[0.08, 0.065, 0]}>
-        <cylinderGeometry args={[0.032, 0.032, 0.03, 8]} />
-        <meshStandardMaterial color="#1e293b" />
-      </mesh>
+    <group ref={freezeSubtree} position={[0, 0.63, 0]}>
+      <mesh geometry={MINI_REMOTE_BODY_GEO} material={MINI_REMOTE_MAT} />
+      <mesh geometry={MINI_REMOTE_STICKS_GEO} material={MINI_DARK_MAT} />
     </group>
   );
 }
@@ -770,11 +872,14 @@ function CargoView({
   const backStripMat = useRef<THREE.MeshStandardMaterial>(null);
   const lastText = useRef("");
   const lastDisplay = useRef<string | null>(null);
+  const lastColorProduct = useRef<ProductKind | null>(null);
+  const lastStatus = useRef<string>("");
+  const lastTextProduct = useRef<ProductKind | null>(null);
   const show = useUI((s) => s.screen === "game" && !s.paused && !s.tutorial) && !splitActive;
   const showSplit = useUI((s) => s.screen === "game" && !s.paused && !s.tutorial) && splitActive;
   const initialColor = cargo.product ? PRODUCT_COLORS[cargo.product] : MODAL_COLORS[cargo.modal];
-  const sideTex = useMemo(
-    () => (cargo.size === "palete" ? palletSideTexture(cargo.product) : null),
+  const sideMat = useMemo(
+    () => (cargo.size === "palete" ? getPalletSideMat(cargo.product) : null),
     [cargo.size, cargo.product],
   );
   const shortNameTex = useMemo(() => {
@@ -782,25 +887,45 @@ function CargoView({
     return signTexture(label, "#182026", PRODUCT_COLORS[cargo.product]);
   }, [cargo.product]);
 
+  const didSync = useRef(false);
+  const lastX = useRef(Number.NaN);
+  const lastY = useRef(Number.NaN);
+  const lastZ = useRef(Number.NaN);
+
   useFrame(() => {
     const g = runtime.game;
     const c = g?.logistics.cargo[index];
     const o = root.current;
     if (!g || !c || !o) return;
-    o.visible = c.status !== "expedido";
-    o.position.set(c.x, c.y, c.z);
+    if (didSync.current && !runtime.sceneActive) return;
+    const vis = c.status !== "expedido";
+    if (!vis && !o.visible && didSync.current) return;
+    didSync.current = true;
+    if (o.visible !== vis) o.visible = vis;
+    if (!vis) return;
+    if (c.x !== lastX.current || c.y !== lastY.current || c.z !== lastZ.current) {
+      lastX.current = c.x;
+      lastY.current = c.y;
+      lastZ.current = c.z;
+      o.position.set(c.x, c.y, c.z);
+    }
     const mainColor = PRODUCT_COLORS[c.product];
-    if (stripMat.current) stripMat.current.color.set(mainColor);
-    if (backStripMat.current) backStripMat.current.color.set(mainColor);
+    if (lastColorProduct.current !== c.product) {
+      lastColorProduct.current = c.product;
+      if (stripMat.current) stripMat.current.color.set(mainColor);
+      if (backStripMat.current) backStripMat.current.color.set(mainColor);
+    }
     let near = false;
-    for (const p of g.players) {
-      const d = Math.hypot(p.pos.x - c.x, p.pos.z - c.z);
-      if (d < 4.5) {
+    for (let i = 0; i < g.players.length; i++) {
+      const p = g.players[i]!;
+      const dx = p.pos.x - c.x;
+      const dz = p.pos.z - c.z;
+      if (dx * dx + dz * dz < 20.25) {
         near = true;
         break;
       }
     }
-    if (tag.current) tag.current.visible = near;
+    if (tag.current && tag.current.visible !== near) tag.current.visible = near;
     if (splitLabel.current) splitLabel.current.visible = near && !c.holder;
     if (text.current) {
       const nextDisplay = near && !c.holder ? "" : "none";
@@ -808,7 +933,9 @@ function CargoView({
         lastDisplay.current = nextDisplay;
         text.current.style.display = nextDisplay;
       }
-      if (nextDisplay === "") {
+      if (nextDisplay === "" && (lastStatus.current !== c.status || lastTextProduct.current !== c.product)) {
+        lastStatus.current = c.status;
+        lastTextProduct.current = c.product;
         const stateTag =
           c.status === "embarque"
             ? "EMBARQUE AGV"
@@ -830,46 +957,33 @@ function CargoView({
   return (
     <group ref={root}>
       {cargo.size === "palete" && (
-        <>
-          <BoxPart position={[0, -0.11, 0]} size={[0.9, 0.14, 0.8]} color={WOOD} />
-          {[-0.3, 0, 0.3].map((x) => (
-            <BoxPart key={x} position={[x, -0.2, 0]} size={[0.14, 0.12, 0.75]} color="#6c4b32" />
-          ))}
-        </>
+        <mesh
+          ref={freezeStaticTransform}
+          geometry={PALLET_WOOD_GEO}
+          material={PALLET_WOOD_MAT}
+          castShadow
+          receiveShadow
+        />
       )}
-      <BoxPart
+      <mesh
+        ref={freezeStaticTransform}
         position={[0, cargo.size === "palete" ? 0.25 : 0, 0]}
-        size={cargo.size === "palete" ? [0.76, 0.62, 0.66] : [0.55, 0.5, 0.55]}
-        color={BOX}
+        geometry={cargo.size === "palete" ? PALLET_BOX_GEO : SMALL_BOX_GEO}
+        material={CARGO_BOX_MAT}
+        castShadow
+        receiveShadow
       />
-      {cargo.size === "palete" && sideTex ? (
+      {cargo.size === "palete" && sideMat ? (
         <>
-          <mesh position={[0, 0.26, 0.338]}>
-            <planeGeometry args={[0.7, 0.48]} />
-            <meshBasicMaterial map={sideTex} />
-          </mesh>
-          <mesh position={[0, 0.26, -0.338]} rotation-y={Math.PI}>
-            <planeGeometry args={[0.7, 0.48]} />
-            <meshBasicMaterial map={sideTex} />
-          </mesh>
-          <mesh position={[0.388, 0.26, 0]} rotation-y={Math.PI / 2}>
-            <planeGeometry args={[0.6, 0.48]} />
-            <meshBasicMaterial map={sideTex} />
-          </mesh>
-          <mesh position={[-0.388, 0.26, 0]} rotation-y={-Math.PI / 2}>
-            <planeGeometry args={[0.6, 0.48]} />
-            <meshBasicMaterial map={sideTex} />
-          </mesh>
+          <mesh ref={freezeStaticTransform} geometry={PALLET_SIDES_GEO} material={sideMat} />
           <MiniProductTop product={cargo.product} />
         </>
       ) : (
         <>
-          <mesh position={[0, 0, 0.28]}>
-            <boxGeometry args={[0.38, 0.22, 0.015]} />
+          <mesh ref={freezeStaticTransform} position={[0, 0, 0.28]} geometry={SMALL_STRIP_GEO}>
             <meshStandardMaterial ref={stripMat} color={initialColor} roughness={0.65} />
           </mesh>
-          <mesh position={[0, 0, -0.28]}>
-            <boxGeometry args={[0.38, 0.22, 0.015]} />
+          <mesh ref={freezeStaticTransform} position={[0, 0, -0.28]} geometry={SMALL_STRIP_GEO}>
             <meshStandardMaterial ref={backStripMat} color={initialColor} roughness={0.65} />
           </mesh>
         </>
@@ -891,7 +1005,15 @@ function CargoView({
         )}
       </group>
       {showSplit && (
-        <sprite ref={splitLabel} visible={false} position={[0, 1.15, 0]} scale={[1.8, 0.46, 1]}>
+        <sprite
+          ref={(el) => {
+            splitLabel.current = el;
+            freezeStaticTransform(el);
+          }}
+          visible={false}
+          position={[0, 1.15, 0]}
+          scale={[1.8, 0.46, 1]}
+        >
           <spriteMaterial map={shortNameTex} transparent depthWrite={false} />
         </sprite>
       )}
@@ -903,30 +1025,58 @@ function JackView({ jack, index }: { jack: PalletJack; index: number }) {
   const root = useRef<THREE.Group>(null);
   const handle = useRef<THREE.Group>(null);
   const color = jack.product ? PRODUCT_COLORS[jack.product] : ORANGE;
+  const bodyMat = useMemo(() => getJackColorMat(color), [color]);
+
+  const didSync = useRef(false);
+  const lastX = useRef(Number.NaN);
+  const lastZ = useRef(Number.NaN);
+  const lastHeading = useRef(Number.NaN);
+  const lastOwned = useRef<boolean | null>(null);
 
   useFrame(() => {
     const j = runtime.game?.logistics.jacks[index];
     if (!root.current || !j) return;
-    root.current.position.set(j.x, 0, j.z);
-    root.current.rotation.y = j.heading;
-    if (handle.current) handle.current.rotation.x = j.owner >= 0 ? -0.25 : 0;
+    if (didSync.current && !runtime.sceneActive) return;
+    didSync.current = true;
+    if (j.x !== lastX.current || j.z !== lastZ.current) {
+      lastX.current = j.x;
+      lastZ.current = j.z;
+      root.current.position.set(j.x, 0, j.z);
+    }
+    if (j.heading !== lastHeading.current) {
+      lastHeading.current = j.heading;
+      root.current.rotation.y = j.heading;
+    }
+    const owned = j.owner >= 0;
+    if (handle.current && owned !== lastOwned.current) {
+      lastOwned.current = owned;
+      handle.current.rotation.x = owned ? -0.25 : 0;
+    }
   });
   return (
     <group ref={root}>
-      {[-0.25, 0.25].map((x) => (
-        <BoxPart key={x} position={[x, 0.12, 0.45]} size={[0.13, 0.09, 1.25]} color={color} />
-      ))}
-      <BoxPart position={[0, 0.28, -0.15]} size={[0.65, 0.35, 0.35]} color={color} />
+      <mesh
+        ref={freezeStaticTransform}
+        geometry={JACK_BODY_GEO}
+        material={bodyMat}
+        castShadow
+        receiveShadow
+      />
       <group ref={handle} position={[0, 0.28, -0.35]}>
-        <BoxPart position={[0, 0.57, 0]} size={[0.07, 1.25, 0.07]} color={STEEL} />
-        <BoxPart position={[0, 1.15, 0]} size={[0.55, 0.08, 0.08]} color="#20272b" />
+        <mesh
+          ref={freezeStaticTransform}
+          position={[0, 0.57, 0]}
+          geometry={JACK_POLE_GEO}
+          material={JACK_STEEL_MAT}
+        />
+        <mesh
+          ref={freezeStaticTransform}
+          position={[0, 1.15, 0]}
+          geometry={JACK_GRIP_GEO}
+          material={JACK_GRIP_MAT}
+        />
       </group>
-      {[-0.3, 0.3].map((x) => (
-        <mesh key={x} position={[x, 0.18, -0.25]} rotation-z={Math.PI / 2}>
-          <cylinderGeometry args={[0.13, 0.13, 0.09, 10]} />
-          <meshStandardMaterial color="#171b1d" />
-        </mesh>
-      ))}
+      <mesh ref={freezeStaticTransform} geometry={JACK_WHEELS_GEO} material={JACK_WHEEL_MAT} />
     </group>
   );
 }

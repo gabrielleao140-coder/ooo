@@ -21,7 +21,8 @@ import {
   type AgvPoint,
 } from "../sim/warehouseWorld";
 import { MODELS, useFitted } from "./models";
-import { concreteTexture, signTexture } from "./textures";
+import { freezeStaticTransform, freezeSubtree, mergeColoredBoxes, mergeGeometryParts } from "./geometryMerge";
+import { agvControlTexture, concreteTexture, signTexture, terminalBadgeTexture } from "./textures";
 import { runtime } from "./runtime";
 
 export type Part = {
@@ -34,7 +35,10 @@ export type Part = {
   color: string;
 };
 
-export function Instances({ parts }: { parts: Part[] }) {
+const UNIT_BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
+const INSTANCES_MAT = new THREE.MeshStandardMaterial({ roughness: 0.85 });
+
+export function Instances({ parts, castShadow = true }: { parts: Part[]; castShadow?: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   useLayoutEffect(() => {
     const mesh = ref.current;
@@ -51,12 +55,16 @@ export function Instances({ parts }: { parts: Part[] }) {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
+    mesh.updateMatrix();
+    mesh.matrixAutoUpdate = false;
   }, [parts]);
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, parts.length]} castShadow receiveShadow>
-      <boxGeometry />
-      <meshStandardMaterial roughness={0.85} />
-    </instancedMesh>
+    <instancedMesh
+      ref={ref}
+      args={[UNIT_BOX_GEO, INSTANCES_MAT, parts.length]}
+      castShadow={castShadow}
+      receiveShadow
+    />
   );
 }
 
@@ -76,9 +84,8 @@ function WorldSign({
   width?: number;
 }) {
   const texture = useMemo(() => signTexture(text, "#1b2429", color), [text, color]);
-  useEffect(() => () => texture.dispose(), [texture]);
   return (
-    <sprite position={[x, y, z]} scale={[width, width / 4, 1]}>
+    <sprite ref={freezeStaticTransform} position={[x, y, z]} scale={[width, width / 4, 1]}>
       <spriteMaterial map={texture} transparent depthWrite={false} />
     </sprite>
   );
@@ -214,6 +221,7 @@ export function WarehouseWorld({ splitActive = false }: { splitActive?: boolean 
   return (
     <group>
       <mesh
+        ref={freezeStaticTransform}
         rotation-x={-Math.PI / 2}
         position={[(WORLD_WIDTH - 1) / 2, -0.045, (WORLD_HEIGHT - 1) / 2]}
         receiveShadow
@@ -222,11 +230,20 @@ export function WarehouseWorld({ splitActive = false }: { splitActive?: boolean 
         <meshStandardMaterial color="#687c73" map={texture} roughness={1} />
       </mesh>
       {/* Bacia de água do Cais Marítimo */}
-      <mesh rotation-x={-Math.PI / 2} position={[waterCenterX, 0.015, waterCenterZ]} receiveShadow>
+      <mesh
+        ref={freezeStaticTransform}
+        rotation-x={-Math.PI / 2}
+        position={[waterCenterX, 0.015, waterCenterZ]}
+        receiveShadow
+      >
         <planeGeometry args={[waterLen, 6.4]} />
         <meshStandardMaterial color="#115e78" roughness={0.22} metalness={0.18} />
       </mesh>
-      <mesh rotation-x={-Math.PI / 2} position={[waterCenterX, 0.032, waterCenterZ]}>
+      <mesh
+        ref={freezeStaticTransform}
+        rotation-x={-Math.PI / 2}
+        position={[waterCenterX, 0.032, waterCenterZ]}
+      >
         <planeGeometry args={[waterLen - 0.2, 6.2]} />
         <meshStandardMaterial
           color="#2297b5"
@@ -239,7 +256,11 @@ export function WarehouseWorld({ splitActive = false }: { splitActive?: boolean 
       </mesh>
       <Instances parts={parts} />
       <ModalAreaView />
-      <mesh rotation-x={-Math.PI / 2} position={[TERMINAL_STAGING.x, 0.015, TERMINAL_STAGING.z]}>
+      <mesh
+        ref={freezeStaticTransform}
+        rotation-x={-Math.PI / 2}
+        position={[TERMINAL_STAGING.x, 0.015, TERMINAL_STAGING.z]}
+      >
         <planeGeometry args={[3.1, 4.2]} />
         <meshStandardMaterial color="#3ecf8e" transparent opacity={0.18} />
       </mesh>
@@ -271,263 +292,361 @@ const DEPART_OUT = 2.15;
 function RoadTruckModel() {
   const fitted = useFitted(MODELS.truck, { footprint: 4.8 });
   const clone = useMemo(() => fitted.object.clone(true), [fitted]);
-  return <primitive object={clone} rotation-y={Math.PI / 2} />;
+  return <primitive ref={freezeSubtree} object={clone} rotation-y={Math.PI / 2} />;
 }
+
+// Shared geometries & materials for modal vehicles
+const TRUCK_FB_CARGO_GEO = new THREE.BoxGeometry(3.1, 1.4, 1.55);
+const TRUCK_FB_CAB_GEO = new THREE.BoxGeometry(1.1, 1.1, 1.45);
+const TRUCK_FB_CARGO_MAT = new THREE.MeshStandardMaterial({ color: "#e5e7eb", roughness: 0.55 });
+const TRUCK_FB_CAB_MAT = new THREE.MeshStandardMaterial({ color: "#f2c230", roughness: 0.45 });
 
 function RoadTruckFallback() {
   return (
-    <group>
-      <mesh castShadow position={[-0.6, 1.0, 0]}>
-        <boxGeometry args={[3.1, 1.4, 1.55]} />
-        <meshStandardMaterial color="#e5e7eb" roughness={0.55} />
-      </mesh>
-      <mesh castShadow position={[1.45, 0.82, 0]}>
-        <boxGeometry args={[1.1, 1.1, 1.45]} />
-        <meshStandardMaterial color="#f2c230" roughness={0.45} />
-      </mesh>
+    <group ref={freezeSubtree}>
+      <mesh
+        castShadow
+        position={[-0.6, 1.0, 0]}
+        geometry={TRUCK_FB_CARGO_GEO}
+        material={TRUCK_FB_CARGO_MAT}
+      />
+      <mesh
+        castShadow
+        position={[1.45, 0.82, 0]}
+        geometry={TRUCK_FB_CAB_GEO}
+        material={TRUCK_FB_CAB_MAT}
+      />
     </group>
   );
 }
+
+const TRAIN_CHASSIS_GEO = new THREE.BoxGeometry(2.55, 0.24, 1.32);
+const TRAIN_BODY_GEO = new THREE.BoxGeometry(2.3, 0.88, 1.18);
+const TRAIN_STRIPE_GEO = new THREE.BoxGeometry(2.34, 0.16, 1.22);
+const TRAIN_CAB_GEO = new THREE.BoxGeometry(0.92, 0.52, 1.14);
+const TRAIN_GLASS_GEO = new THREE.BoxGeometry(0.06, 0.34, 0.92);
+const TRAIN_STACK_GEO = new THREE.CylinderGeometry(0.12, 0.15, 0.45, 10);
+const TRAIN_LAMP_GEO = new THREE.CylinderGeometry(0.14, 0.14, 0.08, 10);
+const TRAIN_PLOW_GEO = new THREE.BoxGeometry(0.25, 0.3, 1.24);
+const TRAIN_COUPLERS_GEO = (() => {
+  const b = new THREE.BoxGeometry(0.42, 0.12, 0.24);
+  const g = mergeGeometryParts([
+    { geometry: b, x: 0.48, y: 0.5, z: 0 },
+    { geometry: b, x: -2.42, y: 0.5, z: 0 },
+  ]);
+  b.dispose();
+  return g;
+})();
+const TRAIN_BOGIES_GEO = (() => {
+  const b = new THREE.BoxGeometry(2.55, 0.22, 1.26);
+  const g = mergeGeometryParts([
+    { geometry: b, x: -0.95, y: 0.5, z: 0 },
+    { geometry: b, x: -3.85, y: 0.5, z: 0 },
+  ]);
+  b.dispose();
+  return g;
+})();
+const TRAIN_WAGON_GEO = new THREE.BoxGeometry(2.32, 1.04, 1.14);
+const TRAIN_WHEELS_GEO = (() => {
+  const w = new THREE.CylinderGeometry(0.22, 0.22, 0.1, 12);
+  const specs = [];
+  for (const x of [-4.6, -3.1, -1.6, -0.1, 1.25, 2.55]) {
+    for (const z of [-0.58, 0.58]) specs.push({ geometry: w, x, y: 0.28, z, rx: Math.PI / 2 });
+  }
+  const g = mergeGeometryParts(specs);
+  w.dispose();
+  return g;
+})();
+
+const TRAIN_CHASSIS_MAT = new THREE.MeshStandardMaterial({
+  color: "#1f2937",
+  roughness: 0.65,
+  metalness: 0.35,
+});
+const TRAIN_BODY_MAT = new THREE.MeshStandardMaterial({
+  color: "#2563eb",
+  roughness: 0.45,
+  metalness: 0.2,
+});
+const TRAIN_STRIPE_MAT = new THREE.MeshStandardMaterial({ color: "#facc15", roughness: 0.5 });
+const TRAIN_CAB_MAT = new THREE.MeshStandardMaterial({ color: "#1d4ed8", roughness: 0.45 });
+const TRAIN_GLASS_MAT = new THREE.MeshStandardMaterial({
+  color: "#bae6fd",
+  roughness: 0.15,
+  metalness: 0.3,
+});
+const TRAIN_STACK_MAT = new THREE.MeshStandardMaterial({
+  color: "#334155",
+  roughness: 0.55,
+  metalness: 0.45,
+});
+const TRAIN_LAMP_MAT = new THREE.MeshStandardMaterial({
+  color: "#fef08a",
+  emissive: "#fde047",
+  emissiveIntensity: 1.1,
+});
+const TRAIN_PLOW_MAT = new THREE.MeshStandardMaterial({
+  color: "#475569",
+  roughness: 0.5,
+  metalness: 0.5,
+});
+const TRAIN_COUPLER_MAT = new THREE.MeshStandardMaterial({ color: "#1e293b", metalness: 0.5 });
+const TRAIN_BOGIE_MAT = new THREE.MeshStandardMaterial({ color: "#334155", roughness: 0.65 });
+const TRAIN_WAGON_ORANGE_MAT = new THREE.MeshStandardMaterial({ color: "#f59e0b", roughness: 0.55 });
+const TRAIN_WAGON_CYAN_MAT = new THREE.MeshStandardMaterial({ color: "#0ea5e9", roughness: 0.55 });
+const TRAIN_WHEEL_MAT = new THREE.MeshStandardMaterial({
+  color: "#1e293b",
+  roughness: 0.5,
+  metalness: 0.6,
+});
 
 /** Trem de carga feito exclusivamente com primitivas Three.js (locomotiva + 2 vagões). */
 function FreightTrainModel() {
-  const wheelXs = [-4.6, -3.1, -1.6, -0.1, 1.25, 2.55];
   return (
-    <group>
-      {/* Locomotiva na ponta leste (+X) */}
-      <mesh castShadow position={[1.9, 0.52, 0]}>
-        <boxGeometry args={[2.55, 0.24, 1.32]} />
-        <meshStandardMaterial color="#1f2937" roughness={0.65} metalness={0.35} />
-      </mesh>
-      <mesh castShadow position={[2.0, 1.05, 0]}>
-        <boxGeometry args={[2.3, 0.88, 1.18]} />
-        <meshStandardMaterial color="#2563eb" roughness={0.45} metalness={0.2} />
-      </mesh>
-      {/* Faixa amarela lateral da locomotiva */}
-      <mesh position={[2.0, 0.88, 0]}>
-        <boxGeometry args={[2.34, 0.16, 1.22]} />
-        <meshStandardMaterial color="#facc15" roughness={0.5} />
-      </mesh>
-      {/* Cabine elevada com para-brisa */}
-      <mesh castShadow position={[1.3, 1.56, 0]}>
-        <boxGeometry args={[0.92, 0.52, 1.14]} />
-        <meshStandardMaterial color="#1d4ed8" roughness={0.45} />
-      </mesh>
-      <mesh position={[1.78, 1.58, 0]}>
-        <boxGeometry args={[0.06, 0.34, 0.92]} />
-        <meshStandardMaterial color="#bae6fd" roughness={0.15} metalness={0.3} />
-      </mesh>
-      {/* Chaminé de exaustão */}
-      <mesh castShadow position={[2.45, 1.68, 0]}>
-        <cylinderGeometry args={[0.12, 0.15, 0.45, 10]} />
-        <meshStandardMaterial color="#334155" roughness={0.55} metalness={0.45} />
-      </mesh>
-      {/* Farol frontal */}
-      <mesh position={[3.18, 1.15, 0]} rotation-z={Math.PI / 2}>
-        <cylinderGeometry args={[0.14, 0.14, 0.08, 10]} />
-        <meshStandardMaterial color="#fef08a" emissive="#fde047" emissiveIntensity={1.1} />
-      </mesh>
-      {/* Limpa-trilhos frontal */}
-      <mesh castShadow position={[3.28, 0.4, 0]}>
-        <boxGeometry args={[0.25, 0.3, 1.24]} />
-        <meshStandardMaterial color="#475569" roughness={0.5} metalness={0.5} />
-      </mesh>
-
-      {/* Engates entre locomotiva e vagões */}
-      <mesh position={[0.48, 0.5, 0]}>
-        <boxGeometry args={[0.42, 0.12, 0.24]} />
-        <meshStandardMaterial color="#1e293b" metalness={0.5} />
-      </mesh>
-      <mesh position={[-2.42, 0.5, 0]}>
-        <boxGeometry args={[0.42, 0.12, 0.24]} />
-        <meshStandardMaterial color="#1e293b" metalness={0.5} />
-      </mesh>
-
-      {/* Vagão 1 (contêiner laranja) */}
-      <mesh castShadow position={[-0.95, 0.5, 0]}>
-        <boxGeometry args={[2.55, 0.22, 1.26]} />
-        <meshStandardMaterial color="#334155" roughness={0.65} />
-      </mesh>
-      <mesh castShadow position={[-0.95, 1.12, 0]}>
-        <boxGeometry args={[2.32, 1.04, 1.14]} />
-        <meshStandardMaterial color="#f59e0b" roughness={0.55} />
-      </mesh>
-
-      {/* Vagão 2 (contêiner azul-ciano) */}
-      <mesh castShadow position={[-3.85, 0.5, 0]}>
-        <boxGeometry args={[2.55, 0.22, 1.26]} />
-        <meshStandardMaterial color="#334155" roughness={0.65} />
-      </mesh>
-      <mesh castShadow position={[-3.85, 1.12, 0]}>
-        <boxGeometry args={[2.32, 1.04, 1.14]} />
-        <meshStandardMaterial color="#0ea5e9" roughness={0.55} />
-      </mesh>
-
-      {/* Rodas cilíndricas de aço em ambos os lados */}
-      {wheelXs.flatMap((x) =>
-        [-0.58, 0.58].map((z) => (
-          <mesh key={`${x},${z}`} position={[x, 0.28, z]} rotation-x={Math.PI / 2}>
-            <cylinderGeometry args={[0.22, 0.22, 0.1, 12]} />
-            <meshStandardMaterial color="#1e293b" roughness={0.5} metalness={0.6} />
-          </mesh>
-        )),
-      )}
+    <group ref={freezeSubtree}>
+      <mesh castShadow position={[1.9, 0.52, 0]} geometry={TRAIN_CHASSIS_GEO} material={TRAIN_CHASSIS_MAT} />
+      <mesh castShadow position={[2.0, 1.05, 0]} geometry={TRAIN_BODY_GEO} material={TRAIN_BODY_MAT} />
+      <mesh position={[2.0, 0.88, 0]} geometry={TRAIN_STRIPE_GEO} material={TRAIN_STRIPE_MAT} />
+      <mesh castShadow position={[1.3, 1.56, 0]} geometry={TRAIN_CAB_GEO} material={TRAIN_CAB_MAT} />
+      <mesh position={[1.78, 1.58, 0]} geometry={TRAIN_GLASS_GEO} material={TRAIN_GLASS_MAT} />
+      <mesh position={[2.45, 1.68, 0]} geometry={TRAIN_STACK_GEO} material={TRAIN_STACK_MAT} />
+      <mesh
+        position={[3.18, 1.15, 0]}
+        rotation-z={Math.PI / 2}
+        geometry={TRAIN_LAMP_GEO}
+        material={TRAIN_LAMP_MAT}
+      />
+      <mesh position={[3.28, 0.4, 0]} geometry={TRAIN_PLOW_GEO} material={TRAIN_PLOW_MAT} />
+      <mesh geometry={TRAIN_COUPLERS_GEO} material={TRAIN_COUPLER_MAT} />
+      <mesh castShadow geometry={TRAIN_BOGIES_GEO} material={TRAIN_BOGIE_MAT} />
+      <mesh
+        castShadow
+        position={[-0.95, 1.12, 0]}
+        geometry={TRAIN_WAGON_GEO}
+        material={TRAIN_WAGON_ORANGE_MAT}
+      />
+      <mesh
+        castShadow
+        position={[-3.85, 1.12, 0]}
+        geometry={TRAIN_WAGON_GEO}
+        material={TRAIN_WAGON_CYAN_MAT}
+      />
+      <mesh geometry={TRAIN_WHEELS_GEO} material={TRAIN_WHEEL_MAT} />
     </group>
   );
 }
+
+const PLANE_FUSELAGE_GEO = new THREE.CylinderGeometry(0.48, 0.44, 4.4, 14);
+const PLANE_NOSE_GEO = new THREE.ConeGeometry(0.47, 1.05, 14);
+const PLANE_TAIL_CONE_GEO = new THREE.ConeGeometry(0.42, 0.85, 12);
+const PLANE_VISOR_GEO = new THREE.BoxGeometry(0.52, 0.24, 0.62);
+const PLANE_GREEN_GEO = (() => {
+  const stripe = new THREE.BoxGeometry(4.2, 0.18, 0.98);
+  const winglet = new THREE.BoxGeometry(0.65, 0.42, 0.08);
+  const tail = new THREE.BoxGeometry(0.92, 1.15, 0.1);
+  const g = mergeGeometryParts([
+    { geometry: stripe, x: 0.05, y: 1.05, z: 0 },
+    { geometry: winglet, x: 0.05, y: 1.18, z: -2.44 },
+    { geometry: winglet, x: 0.05, y: 1.18, z: 2.44 },
+    { geometry: tail, x: -2.25, y: 1.72, z: 0 },
+  ]);
+  stripe.dispose();
+  winglet.dispose();
+  tail.dispose();
+  return g;
+})();
+const PLANE_WINGS_GEO = (() => {
+  const main = new THREE.BoxGeometry(1.15, 0.12, 4.9);
+  const hStab = new THREE.BoxGeometry(0.62, 0.09, 2.05);
+  const g = mergeGeometryParts([
+    { geometry: main, x: 0.2, y: 0.98, z: 0 },
+    { geometry: hStab, x: -2.35, y: 1.22, z: 0 },
+  ]);
+  main.dispose();
+  hStab.dispose();
+  return g;
+})();
+const PLANE_TURBINES_GEO = (() => {
+  const t = new THREE.CylinderGeometry(0.2, 0.18, 0.88, 12);
+  const g = mergeGeometryParts([
+    { geometry: t, x: 0.45, y: 0.74, z: -1.25, rz: Math.PI / 2 },
+    { geometry: t, x: 0.45, y: 0.74, z: 1.25, rz: Math.PI / 2 },
+  ]);
+  t.dispose();
+  return g;
+})();
+const PLANE_STRUTS_GEO = (() => {
+  const s = new THREE.CylinderGeometry(0.06, 0.06, 0.55, 8);
+  const g = mergeGeometryParts([
+    { geometry: s, x: 1.7, y: 0.42, z: 0 },
+    { geometry: s, x: -0.1, y: 0.42, z: -0.7 },
+    { geometry: s, x: -0.1, y: 0.42, z: 0.7 },
+  ]);
+  s.dispose();
+  return g;
+})();
+const PLANE_GEAR_WHEELS_GEO = (() => {
+  const w = new THREE.CylinderGeometry(0.16, 0.16, 0.14, 10);
+  const g = mergeGeometryParts([
+    { geometry: w, x: 1.7, y: 0.16, z: 0, rx: Math.PI / 2 },
+    { geometry: w, x: -0.1, y: 0.16, z: -0.7, rx: Math.PI / 2 },
+    { geometry: w, x: -0.1, y: 0.16, z: 0.7, rx: Math.PI / 2 },
+  ]);
+  w.dispose();
+  return g;
+})();
+
+const PLANE_WHITE_MAT = new THREE.MeshStandardMaterial({
+  color: "#eef3f7",
+  roughness: 0.35,
+  metalness: 0.2,
+});
+const PLANE_TAIL_MAT = new THREE.MeshStandardMaterial({ color: "#dfe7ed", roughness: 0.4 });
+const PLANE_GREEN_MAT = new THREE.MeshStandardMaterial({ color: "#3ecf8e", roughness: 0.4 });
+const PLANE_VISOR_MAT = new THREE.MeshStandardMaterial({
+  color: "#1e3a4c",
+  roughness: 0.15,
+  metalness: 0.4,
+});
+const PLANE_WING_MAT = new THREE.MeshStandardMaterial({
+  color: "#d8e2e8",
+  roughness: 0.4,
+  metalness: 0.25,
+});
+const PLANE_TURBINE_MAT = new THREE.MeshStandardMaterial({
+  color: "#334155",
+  roughness: 0.45,
+  metalness: 0.45,
+});
+const PLANE_STRUT_MAT = new THREE.MeshStandardMaterial({ color: "#475569", metalness: 0.5 });
+const PLANE_WHEEL_MAT = new THREE.MeshStandardMaterial({ color: "#111827", roughness: 0.8 });
 
 /** Avião cargueiro feito exclusivamente com primitivas Three.js (caixas e cilindros/cones). */
 function CargoPlaneModel() {
   return (
-    <group>
-      {/* Fuselagem cilíndrica principal apontando para leste (+X) */}
-      <mesh castShadow position={[0, 1.05, 0]} rotation-z={Math.PI / 2}>
-        <cylinderGeometry args={[0.48, 0.44, 4.4, 14]} />
-        <meshStandardMaterial color="#eef3f7" roughness={0.35} metalness={0.2} />
-      </mesh>
-      {/* Faixa verde do modal aéreo na fuselagem */}
-      <mesh position={[0.05, 1.05, 0]}>
-        <boxGeometry args={[4.2, 0.18, 0.98]} />
-        <meshStandardMaterial color="#3ecf8e" roughness={0.4} />
-      </mesh>
-      {/* Nariz cônico */}
-      <mesh castShadow position={[2.65, 1.02, 0]} rotation-z={-Math.PI / 2}>
-        <coneGeometry args={[0.47, 1.05, 14]} />
-        <meshStandardMaterial color="#eef3f7" roughness={0.35} metalness={0.2} />
-      </mesh>
-      {/* Visor da cabine */}
-      <mesh position={[2.15, 1.24, 0]}>
-        <boxGeometry args={[0.52, 0.24, 0.62]} />
-        <meshStandardMaterial color="#1e3a4c" roughness={0.15} metalness={0.4} />
-      </mesh>
-      {/* Cone traseiro */}
-      <mesh castShadow position={[-2.55, 1.08, 0]} rotation-z={Math.PI / 2}>
-        <coneGeometry args={[0.42, 0.85, 12]} />
-        <meshStandardMaterial color="#dfe7ed" roughness={0.4} />
-      </mesh>
-      {/* Asas principais */}
-      <mesh castShadow position={[0.2, 0.98, 0]}>
-        <boxGeometry args={[1.15, 0.12, 4.9]} />
-        <meshStandardMaterial color="#d8e2e8" roughness={0.4} metalness={0.25} />
-      </mesh>
-      {/* Pontas das asas (winglets) */}
-      <mesh position={[0.05, 1.18, -2.44]}>
-        <boxGeometry args={[0.65, 0.42, 0.08]} />
-        <meshStandardMaterial color="#3ecf8e" roughness={0.4} />
-      </mesh>
-      <mesh position={[0.05, 1.18, 2.44]}>
-        <boxGeometry args={[0.65, 0.42, 0.08]} />
-        <meshStandardMaterial color="#3ecf8e" roughness={0.4} />
-      </mesh>
-      {/* Turbinas sob as asas */}
-      {[-1.25, 1.25].map((z) => (
-        <mesh key={z} castShadow position={[0.45, 0.74, z]} rotation-z={Math.PI / 2}>
-          <cylinderGeometry args={[0.2, 0.18, 0.88, 12]} />
-          <meshStandardMaterial color="#334155" roughness={0.45} metalness={0.45} />
-        </mesh>
-      ))}
-      {/* Deriva vertical da cauda e estabilizadores horizontais */}
-      <mesh castShadow position={[-2.25, 1.72, 0]}>
-        <boxGeometry args={[0.92, 1.15, 0.1]} />
-        <meshStandardMaterial color="#3ecf8e" roughness={0.4} />
-      </mesh>
-      <mesh castShadow position={[-2.35, 1.22, 0]}>
-        <boxGeometry args={[0.62, 0.09, 2.05]} />
-        <meshStandardMaterial color="#d8e2e8" roughness={0.4} />
-      </mesh>
-      {/* Trem de pouso */}
-      {[
-        [1.7, 0],
-        [-0.1, -0.7],
-        [-0.1, 0.7],
-      ].map(([x, z], idx) => (
-        <group key={idx} position={[x!, 0, z!]}>
-          <mesh position={[0, 0.42, 0]}>
-            <cylinderGeometry args={[0.06, 0.06, 0.55, 8]} />
-            <meshStandardMaterial color="#475569" metalness={0.5} />
-          </mesh>
-          <mesh position={[0, 0.16, 0]} rotation-x={Math.PI / 2}>
-            <cylinderGeometry args={[0.16, 0.16, 0.14, 10]} />
-            <meshStandardMaterial color="#111827" roughness={0.8} />
-          </mesh>
-        </group>
-      ))}
+    <group ref={freezeSubtree}>
+      <mesh
+        castShadow
+        position={[0, 1.05, 0]}
+        rotation-z={Math.PI / 2}
+        geometry={PLANE_FUSELAGE_GEO}
+        material={PLANE_WHITE_MAT}
+      />
+      <mesh
+        castShadow
+        position={[2.65, 1.02, 0]}
+        rotation-z={-Math.PI / 2}
+        geometry={PLANE_NOSE_GEO}
+        material={PLANE_WHITE_MAT}
+      />
+      <mesh position={[2.15, 1.24, 0]} geometry={PLANE_VISOR_GEO} material={PLANE_VISOR_MAT} />
+      <mesh
+        castShadow
+        position={[-2.55, 1.08, 0]}
+        rotation-z={Math.PI / 2}
+        geometry={PLANE_TAIL_CONE_GEO}
+        material={PLANE_TAIL_MAT}
+      />
+      <mesh castShadow geometry={PLANE_GREEN_GEO} material={PLANE_GREEN_MAT} />
+      <mesh castShadow geometry={PLANE_WINGS_GEO} material={PLANE_WING_MAT} />
+      <mesh geometry={PLANE_TURBINES_GEO} material={PLANE_TURBINE_MAT} />
+      <mesh geometry={PLANE_STRUTS_GEO} material={PLANE_STRUT_MAT} />
+      <mesh geometry={PLANE_GEAR_WHEELS_GEO} material={PLANE_WHEEL_MAT} />
     </group>
   );
 }
 
+const SHIP_KEEL_GEO = new THREE.BoxGeometry(6.4, 0.46, 2.25);
+const SHIP_HULL_GEO = (() => {
+  const hull = new THREE.BoxGeometry(6.6, 0.62, 2.38);
+  const bow = new THREE.BoxGeometry(1.55, 0.92, 1.55);
+  const g = mergeGeometryParts([
+    { geometry: hull, x: 0.2, y: 0.78, z: 0 },
+    { geometry: bow, x: 3.9, y: 0.65, z: 0, ry: Math.PI / 4 },
+  ]);
+  hull.dispose();
+  bow.dispose();
+  return g;
+})();
+const SHIP_DECK_GEO = new THREE.BoxGeometry(6.3, 0.06, 2.15);
+const SHIP_CONTAINERS_GEO = mergeColoredBoxes([
+  { x: -0.75, y: 1.38, z: -0.52, w: 1.42, h: 0.58, d: 0.9, color: "#ef4444" },
+  { x: -0.75, y: 1.38, z: 0.52, w: 1.42, h: 0.58, d: 0.9, color: "#2563eb" },
+  { x: -0.75, y: 2.0, z: -0.52, w: 1.42, h: 0.58, d: 0.9, color: "#f59e0b" },
+  { x: 0.85, y: 1.38, z: -0.52, w: 1.42, h: 0.58, d: 0.9, color: "#10b981" },
+  { x: 0.85, y: 1.38, z: 0.52, w: 1.42, h: 0.58, d: 0.9, color: "#f59e0b" },
+  { x: 0.85, y: 2.0, z: 0.52, w: 1.42, h: 0.58, d: 0.9, color: "#39dacf" },
+  { x: 2.25, y: 1.38, z: 0, w: 1.42, h: 0.58, d: 0.9, color: "#2563eb" },
+]);
+const SHIP_BRIDGE_BASE_GEO = new THREE.BoxGeometry(1.18, 1.32, 1.95);
+const SHIP_BRIDGE_TOP_GEO = new THREE.BoxGeometry(0.92, 0.46, 2.15);
+const SHIP_BRIDGE_WIN_GEO = new THREE.BoxGeometry(0.06, 0.24, 1.85);
+const SHIP_FUNNEL_GEO = new THREE.CylinderGeometry(0.22, 0.28, 0.95, 10);
+const SHIP_FUNNEL_CAP_GEO = new THREE.CylinderGeometry(0.23, 0.23, 0.16, 10);
+const SHIP_MAST_GEO = new THREE.CylinderGeometry(0.04, 0.05, 0.85, 8);
+const SHIP_RADAR_GEO = new THREE.BoxGeometry(0.08, 0.08, 0.9);
+
+const SHIP_KEEL_MAT = new THREE.MeshStandardMaterial({ color: "#991b1b", roughness: 0.65 });
+const SHIP_HULL_MAT = new THREE.MeshStandardMaterial({
+  color: "#1e3a5f",
+  roughness: 0.5,
+  metalness: 0.15,
+});
+const SHIP_DECK_MAT = new THREE.MeshStandardMaterial({ color: "#64748b", roughness: 0.8 });
+const SHIP_CONTAINERS_MAT = new THREE.MeshStandardMaterial({
+  vertexColors: true,
+  roughness: 0.55,
+});
+const SHIP_BRIDGE_BASE_MAT = new THREE.MeshStandardMaterial({ color: "#f1f5f9", roughness: 0.45 });
+const SHIP_BRIDGE_TOP_MAT = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.4 });
+const SHIP_BRIDGE_WIN_MAT = new THREE.MeshStandardMaterial({
+  color: "#0f293d",
+  roughness: 0.15,
+  metalness: 0.4,
+});
+const SHIP_FUNNEL_MAT = new THREE.MeshStandardMaterial({ color: "#39dacf", roughness: 0.45 });
+const SHIP_FUNNEL_CAP_MAT = new THREE.MeshStandardMaterial({ color: "#1e293b", roughness: 0.5 });
+const SHIP_MAST_MAT = new THREE.MeshStandardMaterial({ color: "#94a3b8", metalness: 0.5 });
+const SHIP_RADAR_MAT = new THREE.MeshStandardMaterial({ color: "#cbd5e1", metalness: 0.5 });
+
 /** Navio porta-contêineres feito exclusivamente com primitivas Three.js (caixas e cilindros). */
 function CargoShipModel() {
-  const containers: { x: number; y: number; z: number; color: string }[] = [
-    { x: -0.75, y: 1.38, z: -0.52, color: "#ef4444" },
-    { x: -0.75, y: 1.38, z: 0.52, color: "#2563eb" },
-    { x: -0.75, y: 2.0, z: -0.52, color: "#f59e0b" },
-    { x: 0.85, y: 1.38, z: -0.52, color: "#10b981" },
-    { x: 0.85, y: 1.38, z: 0.52, color: "#f59e0b" },
-    { x: 0.85, y: 2.0, z: 0.52, color: "#39dacf" },
-    { x: 2.25, y: 1.38, z: 0, color: "#2563eb" },
-  ];
   return (
-    <group>
-      {/* Parte inferior do casco (linha d'água vermelha) */}
-      <mesh castShadow position={[0.2, 0.28, 0]}>
-        <boxGeometry args={[6.4, 0.46, 2.25]} />
-        <meshStandardMaterial color="#991b1b" roughness={0.65} />
-      </mesh>
-      {/* Casco principal azul-marinho */}
-      <mesh castShadow position={[0.2, 0.78, 0]}>
-        <boxGeometry args={[6.6, 0.62, 2.38]} />
-        <meshStandardMaterial color="#1e3a5f" roughness={0.5} metalness={0.15} />
-      </mesh>
-      {/* Proa afilada apontando para leste (+X) */}
-      <mesh castShadow position={[3.9, 0.65, 0]} rotation-y={Math.PI / 4}>
-        <boxGeometry args={[1.55, 0.92, 1.55]} />
-        <meshStandardMaterial color="#1e3a5f" roughness={0.5} metalness={0.15} />
-      </mesh>
-      {/* Convés */}
-      <mesh position={[0.2, 1.09, 0]}>
-        <boxGeometry args={[6.3, 0.06, 2.15]} />
-        <meshStandardMaterial color="#64748b" roughness={0.8} />
-      </mesh>
-      {/* Contêineres empilhados no convés */}
-      {containers.map((c, idx) => (
-        <mesh key={idx} castShadow position={[c.x, c.y, c.z]}>
-          <boxGeometry args={[1.42, 0.58, 0.9]} />
-          <meshStandardMaterial color={c.color} roughness={0.55} />
-        </mesh>
-      ))}
-      {/* Superestrutura / ponte de comando na popa (-X) */}
-      <mesh castShadow position={[-2.35, 1.78, 0]}>
-        <boxGeometry args={[1.18, 1.32, 1.95]} />
-        <meshStandardMaterial color="#f1f5f9" roughness={0.45} />
-      </mesh>
-      <mesh castShadow position={[-2.2, 2.62, 0]}>
-        <boxGeometry args={[0.92, 0.46, 2.15]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.4} />
-      </mesh>
-      {/* Janela panorâmica da ponte */}
-      <mesh position={[-1.72, 2.65, 0]}>
-        <boxGeometry args={[0.06, 0.24, 1.85]} />
-        <meshStandardMaterial color="#0f293d" roughness={0.15} metalness={0.4} />
-      </mesh>
-      {/* Chaminé cilíndrica */}
-      <mesh castShadow position={[-2.62, 2.9, 0]}>
-        <cylinderGeometry args={[0.22, 0.28, 0.95, 10]} />
-        <meshStandardMaterial color="#39dacf" roughness={0.45} />
-      </mesh>
-      <mesh position={[-2.62, 3.32, 0]}>
-        <cylinderGeometry args={[0.23, 0.23, 0.16, 10]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.5} />
-      </mesh>
-      {/* Mastro de radar */}
-      <mesh position={[-2.15, 3.22, 0]}>
-        <cylinderGeometry args={[0.04, 0.05, 0.85, 8]} />
-        <meshStandardMaterial color="#94a3b8" metalness={0.5} />
-      </mesh>
-      <mesh position={[-2.15, 3.55, 0]}>
-        <boxGeometry args={[0.08, 0.08, 0.9]} />
-        <meshStandardMaterial color="#cbd5e1" metalness={0.5} />
-      </mesh>
+    <group ref={freezeSubtree}>
+      <mesh castShadow position={[0.2, 0.28, 0]} geometry={SHIP_KEEL_GEO} material={SHIP_KEEL_MAT} />
+      <mesh castShadow geometry={SHIP_HULL_GEO} material={SHIP_HULL_MAT} />
+      <mesh position={[0.2, 1.09, 0]} geometry={SHIP_DECK_GEO} material={SHIP_DECK_MAT} />
+      <mesh castShadow geometry={SHIP_CONTAINERS_GEO} material={SHIP_CONTAINERS_MAT} />
+      <mesh
+        castShadow
+        position={[-2.35, 1.78, 0]}
+        geometry={SHIP_BRIDGE_BASE_GEO}
+        material={SHIP_BRIDGE_BASE_MAT}
+      />
+      <mesh
+        castShadow
+        position={[-2.2, 2.62, 0]}
+        geometry={SHIP_BRIDGE_TOP_GEO}
+        material={SHIP_BRIDGE_TOP_MAT}
+      />
+      <mesh
+        position={[-1.72, 2.65, 0]}
+        geometry={SHIP_BRIDGE_WIN_GEO}
+        material={SHIP_BRIDGE_WIN_MAT}
+      />
+      <mesh
+        castShadow
+        position={[-2.62, 2.9, 0]}
+        geometry={SHIP_FUNNEL_GEO}
+        material={SHIP_FUNNEL_MAT}
+      />
+      <mesh
+        position={[-2.62, 3.32, 0]}
+        geometry={SHIP_FUNNEL_CAP_GEO}
+        material={SHIP_FUNNEL_CAP_MAT}
+      />
+      <mesh position={[-2.15, 3.22, 0]} geometry={SHIP_MAST_GEO} material={SHIP_MAST_MAT} />
+      <mesh position={[-2.15, 3.55, 0]} geometry={SHIP_RADAR_GEO} material={SHIP_RADAR_MAT} />
     </group>
   );
 }
@@ -548,9 +667,17 @@ function ModalAreaView() {
   });
   const seenShipments = useRef<Set<number>>(new Set());
   const lastGameRef = useRef<object | null>(null);
+  const didSync = useRef(false);
+  const wasAnimRef = useRef<Record<TransportModal, boolean>>({
+    rodoviario: true,
+    ferroviario: true,
+    aeroviario: true,
+    maritimo: true,
+  });
 
   useFrame((state, delta) => {
     const g = runtime.game;
+    if (didSync.current && !runtime.sceneActive) return;
     const d = g?.logistics.delivery;
     if (g !== lastGameRef.current) {
       lastGameRef.current = g;
@@ -558,7 +685,10 @@ function ModalAreaView() {
       if (d) {
         for (const sh of d.activeShipments) seenShipments.current.add(sh.id);
       }
-      for (const m of MODAL_ORDER) animRef.current[m] = -1;
+      for (const m of MODAL_ORDER) {
+        animRef.current[m] = -1;
+        wasAnimRef.current[m] = true;
+      }
     }
 
     if (d) {
@@ -577,8 +707,13 @@ function ModalAreaView() {
     for (const modal of MODAL_ORDER) {
       const grp = vehicleRefs.current[modal];
       if (!grp) continue;
+      const tCur = animRef.current[modal];
+      const activeAnim = tCur >= 0 || (modal === "maritimo" && !reduced);
+      if (!activeAnim && !wasAnimRef.current[modal] && didSync.current) continue;
+      wasAnimRef.current[modal] = activeAnim;
+
       const st = MODAL_STATIONS[modal];
-      let t = animRef.current[modal];
+      let t = tCur;
       if (t >= 0) {
         t += dt;
         if (t >= DEPART_TOTAL) {
@@ -633,6 +768,7 @@ function ModalAreaView() {
       grp.scale.setScalar(Math.max(0.001, scale));
       grp.visible = scale > 0.02;
     }
+    didSync.current = true;
   });
 
   return (
@@ -675,77 +811,114 @@ function ModalAreaView() {
 function DistributionTerminalView({ splitActive = false }: { splitActive?: boolean }) {
   const screenMat = useRef<THREE.MeshStandardMaterial>(null);
   const ringRef = useRef<THREE.Mesh>(null);
+  const spriteMat = useRef<THREE.SpriteMaterial>(null);
   const text = useRef<HTMLSpanElement>(null);
-  const lastSig = useRef("");
+  const lastInUse = useRef<boolean | null>(null);
+  const lastOrders = useRef(-1);
+  const lastSplit = useRef<boolean | null>(null);
   const show = useUI((s) => s.screen === "game" && !s.paused && !s.tutorial);
-  const badge = useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 560;
-    canvas.height = 128;
-    const ctx = canvas.getContext("2d");
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    return { canvas, ctx, texture };
-  }, []);
-  useEffect(() => () => badge.texture.dispose(), [badge]);
+
+  const didSync = useRef(false);
+  const lastPulse = useRef(Number.NaN);
 
   useFrame((state) => {
     const g = runtime.game;
+    if (didSync.current && !runtime.sceneActive) return;
+    didSync.current = true;
     const d = g?.logistics.delivery;
-    const inUse = Boolean(d?.terminalUsers.some(Boolean));
+    let inUse = false;
+    if (d) {
+      for (let i = 0; i < d.terminalUsers.length; i++) {
+        if (d.terminalUsers[i]) {
+          inUse = true;
+          break;
+        }
+      }
+    }
     const ordersCount = d?.warehouseOrders.length ?? 0;
     const pulse = g?.extra.reduced ? 1 : 1 + Math.sin(state.clock.elapsedTime * 4.5) * 0.07;
-    if (ringRef.current) ringRef.current.scale.set(pulse, pulse, 1);
-    const accent = inUse ? "#3ecf8e" : ordersCount > 0 ? "#f2c230" : "#38bdf8";
-    if (screenMat.current) {
-      screenMat.current.color.set(accent);
-      screenMat.current.emissive.set(accent);
+    if (ringRef.current && pulse !== lastPulse.current) {
+      lastPulse.current = pulse;
+      ringRef.current.scale.set(pulse, pulse, 1);
     }
-    const label = inUse
-      ? "TERMINAL EM USO · ESC FECHA"
-      : ordersCount > 0
-        ? `TERMINAL DE DISTRIBUIÇÃO · ${ordersCount} pedido${ordersCount > 1 ? "s" : ""} · [E]`
-        : "TERMINAL DE DISTRIBUIÇÃO · [E]";
-    if (text.current && lastSig.current !== label) {
-      text.current.textContent = label;
+
+    if (
+      lastInUse.current !== inUse ||
+      lastOrders.current !== ordersCount ||
+      lastSplit.current !== splitActive
+    ) {
+      lastInUse.current = inUse;
+      lastOrders.current = ordersCount;
+      lastSplit.current = splitActive;
+      const accent = inUse ? "#3ecf8e" : ordersCount > 0 ? "#f2c230" : "#38bdf8";
+      if (screenMat.current) {
+        screenMat.current.color.set(accent);
+        screenMat.current.emissive.set(accent);
+      }
+      const label = inUse
+        ? "TERMINAL EM USO · ESC FECHA"
+        : ordersCount > 0
+          ? `TERMINAL DE DISTRIBUIÇÃO · ${ordersCount} pedido${ordersCount > 1 ? "s" : ""} · [E]`
+          : "TERMINAL DE DISTRIBUIÇÃO · [E]";
+      if (text.current) {
+        text.current.textContent = label;
+      }
+      if (splitActive && spriteMat.current) {
+        spriteMat.current.map = terminalBadgeTexture(accent, label);
+        spriteMat.current.needsUpdate = true;
+      }
     }
-    if (splitActive && lastSig.current !== label && badge.ctx) {
-      const { ctx, canvas, texture } = badge;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "rgba(18, 26, 32, 0.94)";
-      ctx.beginPath();
-      ctx.roundRect(8, 8, canvas.width - 16, canvas.height - 16, 16);
-      ctx.fill();
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 6;
-      ctx.stroke();
-      ctx.fillStyle = accent;
-      ctx.font = '800 28px "Inter", system-ui, sans-serif';
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2, canvas.width - 32);
-      texture.needsUpdate = true;
-    }
-    lastSig.current = label;
   });
 
+const TERMINAL_RING_GEO = new THREE.RingGeometry(0.9, 1.15, 28);
+const TERMINAL_RING_MAT = new THREE.MeshBasicMaterial({
+  color: "#f2c230",
+  transparent: true,
+  opacity: 0.85,
+});
+const TERMINAL_BASE_GEO = new THREE.BoxGeometry(0.85, 1.1, 0.65);
+const TERMINAL_BASE_MAT = new THREE.MeshStandardMaterial({
+  color: "#263238",
+  roughness: 0.5,
+  metalness: 0.3,
+});
+const TERMINAL_BEZEL_GEO = new THREE.BoxGeometry(0.92, 0.58, 0.1);
+const TERMINAL_BEZEL_MAT = new THREE.MeshStandardMaterial({
+  color: "#182026",
+  roughness: 0.4,
+  metalness: 0.4,
+});
+const TERMINAL_SCREEN_GEO = new THREE.BoxGeometry(0.8, 0.46, 0.03);
+
   return (
-    <group position={[TERMINAL_POINT.x, 0, TERMINAL_POINT.z]}>
-      <mesh ref={ringRef} rotation-x={-Math.PI / 2} position={[0, 0.035, 0]}>
-        <ringGeometry args={[0.9, 1.15, 28]} />
-        <meshBasicMaterial color="#f2c230" transparent opacity={0.85} />
-      </mesh>
-      <mesh castShadow position={[0, 0.55, 0]}>
-        <boxGeometry args={[0.85, 1.1, 0.65]} />
-        <meshStandardMaterial color="#263238" roughness={0.5} metalness={0.3} />
-      </mesh>
-      <mesh castShadow position={[0, 1.25, -0.08]} rotation-x={-0.35}>
-        <boxGeometry args={[0.92, 0.58, 0.1]} />
-        <meshStandardMaterial color="#182026" roughness={0.4} metalness={0.4} />
-      </mesh>
-      <mesh position={[0, 1.26, -0.02]} rotation-x={-0.35}>
-        <boxGeometry args={[0.8, 0.46, 0.03]} />
+    <group ref={freezeStaticTransform} position={[TERMINAL_POINT.x, 0, TERMINAL_POINT.z]}>
+      <mesh
+        ref={ringRef}
+        rotation-x={-Math.PI / 2}
+        position={[0, 0.035, 0]}
+        geometry={TERMINAL_RING_GEO}
+        material={TERMINAL_RING_MAT}
+      />
+      <mesh
+        ref={freezeStaticTransform}
+        castShadow
+        position={[0, 0.55, 0]}
+        geometry={TERMINAL_BASE_GEO}
+        material={TERMINAL_BASE_MAT}
+      />
+      <mesh
+        ref={freezeStaticTransform}
+        position={[0, 1.25, -0.08]}
+        rotation-x={-0.35}
+        geometry={TERMINAL_BEZEL_GEO}
+        material={TERMINAL_BEZEL_MAT}
+      />
+      <mesh
+        ref={freezeStaticTransform}
+        position={[0, 1.26, -0.02]}
+        rotation-x={-0.35}
+        geometry={TERMINAL_SCREEN_GEO}
+      >
         <meshStandardMaterial
           ref={screenMat}
           color="#f2c230"
@@ -762,8 +935,8 @@ function DistributionTerminalView({ splitActive = false }: { splitActive?: boole
         </Html>
       )}
       {show && splitActive && (
-        <sprite position={[0, 2.1, 0]} scale={[3.8, 0.88, 1]}>
-          <spriteMaterial map={badge.texture} transparent depthWrite={false} />
+        <sprite ref={freezeStaticTransform} position={[0, 2.1, 0]} scale={[3.8, 0.88, 1]}>
+          <spriteMaterial ref={spriteMat} transparent depthWrite={false} />
         </sprite>
       )}
     </group>
@@ -811,10 +984,16 @@ function AgvMagneticTrack() {
     [],
   );
 
+  const lastActive = useRef<boolean | null>(null);
+  const lastSelected = useRef(-1);
+
   useFrame(() => {
     const d = runtime.game?.logistics.delivery;
     const active = Boolean(d && d.agvLevel > 0);
     const selected = d?.agvRoute ?? 0;
+    if (active === lastActive.current && selected === lastSelected.current) return;
+    lastActive.current = active;
+    lastSelected.current = selected;
     for (let i = 0; i < AGV_ROUTE_OPTIONS.length; i++) {
       const grp = groupRefs.current[i];
       if (grp) grp.visible = active && selected === i;
@@ -828,73 +1007,144 @@ function AgvMagneticTrack() {
           key={idx}
           ref={(el) => {
             groupRefs.current[idx] = el;
+            freezeStaticTransform(el);
           }}
           visible={false}
         >
-          <Instances parts={parts} />
+          <Instances parts={parts} castShadow={false} />
         </group>
       ))}
     </group>
   );
 }
 
+const AGV_BODY_GEO = new THREE.BoxGeometry(0.8, 0.38, 1.1);
+const AGV_TOP_GEO = new THREE.BoxGeometry(0.76, 0.08, 0.96);
+const AGV_BUMPER_GEO = new THREE.BoxGeometry(0.6, 0.1, 0.02);
+const AGV_WHEELS_GEO = (() => {
+  const w = new THREE.CylinderGeometry(0.12, 0.12, 0.08, 10);
+  const g = mergeGeometryParts([
+    { geometry: w, x: -0.42, y: 0.13, z: -0.3, rz: Math.PI / 2 },
+    { geometry: w, x: -0.42, y: 0.13, z: 0.3, rz: Math.PI / 2 },
+    { geometry: w, x: 0.42, y: 0.13, z: -0.3, rz: Math.PI / 2 },
+    { geometry: w, x: 0.42, y: 0.13, z: 0.3, rz: Math.PI / 2 },
+  ]);
+  w.dispose();
+  return g;
+})();
+const AGV_BEACON_GEO = new THREE.SphereGeometry(0.07, 8, 8);
+const AGV_BODY_MAT = new THREE.MeshStandardMaterial({
+  color: "#e5ebe4",
+  roughness: 0.55,
+  metalness: 0.15,
+});
+const AGV_TOP_MAT = new THREE.MeshStandardMaterial({ color: "#34434a" });
+const AGV_BUMPER_MAT = new THREE.MeshStandardMaterial({
+  color: "#62cfa6",
+  emissive: "#62cfa6",
+  emissiveIntensity: 0.7,
+});
+const AGV_WHEEL_MAT = new THREE.MeshStandardMaterial({ color: "#263035" });
+
 function AgvView({ index }: { index: number }) {
   const ref = useRef<THREE.Group>(null);
   const beacon = useRef<THREE.MeshStandardMaterial>(null);
+  const lastStopped = useRef<boolean | null>(null);
+  const didSync = useRef(false);
   useFrame(() => {
     const g = runtime.game;
     const d = g?.logistics.delivery;
     const a = d?.agvs[index];
     const o = ref.current;
     if (!g || !d || !a || !o) return;
-    o.visible = d.agvLevel >= (index === 0 ? 1 : 3);
+    if (didSync.current && !runtime.sceneActive) return;
+    const vis = d.agvLevel >= (index === 0 ? 1 : 3);
+    if (!vis && !o.visible && didSync.current) return;
+    didSync.current = true;
+    if (o.visible !== vis) o.visible = vis;
+    if (!vis) return;
     o.position.set(a.x, 0, a.z);
     o.rotation.y = a.heading;
     if (beacon.current) {
-      beacon.current.color.set(a.stopped ? "#f59e0b" : "#62cfa6");
-      beacon.current.emissive.set(a.stopped ? "#f59e0b" : "#62cfa6");
+      if (lastStopped.current !== a.stopped) {
+        lastStopped.current = a.stopped;
+        const c = a.stopped ? "#f59e0b" : "#62cfa6";
+        beacon.current.color.set(c);
+        beacon.current.emissive.set(c);
+      }
       beacon.current.emissiveIntensity = Math.sin(g.time * 7) > 0 ? 1.5 : 0.25;
     }
   });
   return (
     <group ref={ref} visible={false}>
-      <mesh castShadow position={[0, 0.22, 0]}>
-        <boxGeometry args={[0.8, 0.38, 1.1]} />
-        <meshStandardMaterial color="#e5ebe4" roughness={0.55} metalness={0.15} />
-      </mesh>
-      <mesh position={[0, 0.43, 0]}>
-        <boxGeometry args={[0.76, 0.08, 0.96]} />
-        <meshStandardMaterial color="#34434a" />
-      </mesh>
-      <mesh position={[0, 0.35, 0.56]}>
-        <boxGeometry args={[0.6, 0.1, 0.02]} />
-        <meshStandardMaterial color="#62cfa6" emissive="#62cfa6" emissiveIntensity={0.7} />
-      </mesh>
-      {[-0.42, 0.42].flatMap((x) =>
-        [-0.3, 0.3].map((z) => (
-          <mesh key={`${x},${z}`} position={[x, 0.13, z]} rotation-z={Math.PI / 2}>
-            <cylinderGeometry args={[0.12, 0.12, 0.08, 10]} />
-            <meshStandardMaterial color="#263035" />
-          </mesh>
-        )),
-      )}
-      <mesh position={[0.3, 0.52, -0.4]}>
-        <sphereGeometry args={[0.07, 8, 8]} />
+      <mesh
+        ref={freezeStaticTransform}
+        castShadow
+        position={[0, 0.22, 0]}
+        geometry={AGV_BODY_GEO}
+        material={AGV_BODY_MAT}
+      />
+      <mesh
+        ref={freezeStaticTransform}
+        position={[0, 0.43, 0]}
+        geometry={AGV_TOP_GEO}
+        material={AGV_TOP_MAT}
+      />
+      <mesh
+        ref={freezeStaticTransform}
+        position={[0, 0.35, 0.56]}
+        geometry={AGV_BUMPER_GEO}
+        material={AGV_BUMPER_MAT}
+      />
+      <mesh ref={freezeStaticTransform} geometry={AGV_WHEELS_GEO} material={AGV_WHEEL_MAT} />
+      <mesh ref={freezeStaticTransform} position={[0.3, 0.52, -0.4]} geometry={AGV_BEACON_GEO}>
         <meshStandardMaterial ref={beacon} color="#f1dc85" emissive="#f1dc85" />
       </mesh>
     </group>
   );
 }
 
+const AISLE_BODY_GEO = new THREE.BoxGeometry(0.78, 0.36, 1.05);
+const AISLE_TOP_GEO = new THREE.BoxGeometry(0.72, 0.08, 0.92);
+const AISLE_BUMPER_GEO = new THREE.BoxGeometry(0.64, 0.12, 0.03);
+const AISLE_WHEELS_GEO = (() => {
+  const w = new THREE.CylinderGeometry(0.11, 0.11, 0.08, 10);
+  const g = mergeGeometryParts([
+    { geometry: w, x: -0.4, y: 0.12, z: -0.28, rz: Math.PI / 2 },
+    { geometry: w, x: -0.4, y: 0.12, z: 0.28, rz: Math.PI / 2 },
+    { geometry: w, x: 0.4, y: 0.12, z: -0.28, rz: Math.PI / 2 },
+    { geometry: w, x: 0.4, y: 0.12, z: 0.28, rz: Math.PI / 2 },
+  ]);
+  w.dispose();
+  return g;
+})();
+const AISLE_BEACON_GEO = new THREE.SphereGeometry(0.08, 8, 8);
+const AISLE_BODY_MAT = new THREE.MeshStandardMaterial({
+  color: "#f59e0b",
+  roughness: 0.45,
+  metalness: 0.2,
+});
+const AISLE_TOP_MAT = new THREE.MeshStandardMaterial({ color: "#1f2937" });
+const AISLE_BUMPER_MAT = new THREE.MeshStandardMaterial({
+  color: "#fef08a",
+  emissive: "#f59e0b",
+  emissiveIntensity: 0.85,
+});
+const AISLE_WHEEL_MAT = new THREE.MeshStandardMaterial({ color: "#171b1d" });
+
 function AisleAgvView({ index }: { index: number }) {
   const ref = useRef<THREE.Group>(null);
   const beacon = useRef<THREE.MeshStandardMaterial>(null);
+  const didSync = useRef(false);
   useFrame(() => {
     const g = runtime.game;
     const a = g?.logistics.delivery.aisleAgvs[index];
     const o = ref.current;
     if (!g || !a || !o) return;
-    o.visible = a.active;
+    if (didSync.current && !runtime.sceneActive) return;
+    if (!a.active && !o.visible && didSync.current) return;
+    didSync.current = true;
+    if (o.visible !== a.active) o.visible = a.active;
     if (!a.active) return;
     o.position.set(a.x, 0, a.z);
     o.rotation.y = a.heading;
@@ -908,38 +1158,49 @@ function AisleAgvView({ index }: { index: number }) {
   });
   return (
     <group ref={ref} visible={false}>
-      <mesh castShadow position={[0, 0.22, 0]}>
-        <boxGeometry args={[0.78, 0.36, 1.05]} />
-        <meshStandardMaterial color="#f59e0b" roughness={0.45} metalness={0.2} />
-      </mesh>
-      <mesh position={[0, 0.42, 0]}>
-        <boxGeometry args={[0.72, 0.08, 0.92]} />
-        <meshStandardMaterial color="#1f2937" />
-      </mesh>
-      <mesh position={[0, 0.28, 0.54]}>
-        <boxGeometry args={[0.64, 0.12, 0.03]} />
-        <meshStandardMaterial color="#fef08a" emissive="#f59e0b" emissiveIntensity={0.85} />
-      </mesh>
-      {[-0.4, 0.4].flatMap((x) =>
-        [-0.28, 0.28].map((z) => (
-          <mesh key={`${x},${z}`} position={[x, 0.12, z]} rotation-z={Math.PI / 2}>
-            <cylinderGeometry args={[0.11, 0.11, 0.08, 10]} />
-            <meshStandardMaterial color="#171b1d" />
-          </mesh>
-        )),
-      )}
-      <mesh position={[0, 0.52, -0.3]}>
-        <sphereGeometry args={[0.08, 8, 8]} />
+      <mesh
+        ref={freezeStaticTransform}
+        castShadow
+        position={[0, 0.22, 0]}
+        geometry={AISLE_BODY_GEO}
+        material={AISLE_BODY_MAT}
+      />
+      <mesh
+        ref={freezeStaticTransform}
+        position={[0, 0.42, 0]}
+        geometry={AISLE_TOP_GEO}
+        material={AISLE_TOP_MAT}
+      />
+      <mesh
+        ref={freezeStaticTransform}
+        position={[0, 0.28, 0.54]}
+        geometry={AISLE_BUMPER_GEO}
+        material={AISLE_BUMPER_MAT}
+      />
+      <mesh ref={freezeStaticTransform} geometry={AISLE_WHEELS_GEO} material={AISLE_WHEEL_MAT} />
+      <mesh ref={freezeStaticTransform} position={[0, 0.52, -0.3]} geometry={AISLE_BEACON_GEO}>
         <meshStandardMaterial ref={beacon} color="#fbbf24" emissive="#f59e0b" />
       </mesh>
     </group>
   );
 }
 
+const SUPPLIER_CARGO_GEO = new THREE.BoxGeometry(2.3, 2.3, 5.4);
+const SUPPLIER_STRIPE_GEO = new THREE.BoxGeometry(2.34, 0.35, 5.42);
+const SUPPLIER_CAB_GEO = new THREE.BoxGeometry(2.1, 1.6, 1.4);
+const SUPPLIER_GLASS_GEO = new THREE.BoxGeometry(1.7, 0.55, 0.05);
+const SUPPLIER_CARGO_MAT = new THREE.MeshStandardMaterial({ color: "#e2e8f0", roughness: 0.6 });
+const SUPPLIER_STRIPE_MAT = new THREE.MeshStandardMaterial({ color: "#f59e0b", roughness: 0.5 });
+const SUPPLIER_CAB_MAT = new THREE.MeshStandardMaterial({ color: "#d97706", roughness: 0.5 });
+const SUPPLIER_GLASS_MAT = new THREE.MeshStandardMaterial({ color: "#93c5fd", roughness: 0.2 });
+
 function SupplierTruckView() {
   const ref = useRef<THREE.Group>(null);
   const sprite = useRef<THREE.Sprite>(null);
-  const lastSig = useRef("");
+  const lastActive = useRef<boolean | null>(null);
+  const lastUnloaded = useRef(-1);
+  const lastTotal = useRef(-1);
+  const lastSec = useRef(-1);
   const badge = useMemo(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 512;
@@ -952,20 +1213,36 @@ function SupplierTruckView() {
   }, []);
   useEffect(() => () => badge.texture.dispose(), [badge]);
 
+  const didSync = useRef(false);
+
   useFrame((_, delta) => {
     const g = runtime.game;
     const st = g?.logistics.delivery.supplierTruck;
     const root = ref.current;
     if (!g || !st || !root) return;
+    if (didSync.current && !runtime.sceneActive) return;
+    didSync.current = true;
     const targetX = st.active ? SUPPLIER_DOCK.dockX : SUPPLIER_DOCK.dockX - 7;
-    root.position.x += (targetX - root.position.x) * (1 - Math.exp(-5 * Math.min(delta, 0.05)));
-    root.visible = root.position.x > SUPPLIER_DOCK.dockX - 6.6;
+    if (Math.abs(targetX - root.position.x) > 0.002) {
+      root.position.x += (targetX - root.position.x) * (1 - Math.exp(-5 * Math.min(delta, 0.05)));
+    } else if (root.position.x !== targetX) {
+      root.position.x = targetX;
+    }
+    const showTruck = root.position.x > SUPPLIER_DOCK.dockX - 6.6;
+    if (root.visible !== showTruck) root.visible = showTruck;
 
-    const sig = st.active
-      ? `on:${st.unloaded}/${st.totalPallets}:${Math.ceil(st.timeLeft)}`
-      : `off:${Math.ceil(st.nextArriveIn)}`;
-    if (lastSig.current !== sig && badge.ctx) {
-      lastSig.current = sig;
+    const sec = st.active ? Math.ceil(st.timeLeft) : Math.max(1, Math.ceil(st.nextArriveIn));
+    if (
+      (lastActive.current !== st.active ||
+        lastUnloaded.current !== st.unloaded ||
+        lastTotal.current !== st.totalPallets ||
+        lastSec.current !== sec) &&
+      badge.ctx
+    ) {
+      lastActive.current = st.active;
+      lastUnloaded.current = st.unloaded;
+      lastTotal.current = st.totalPallets;
+      lastSec.current = sec;
       const { ctx, canvas, texture } = badge;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.fillStyle = st.active ? "rgba(24, 18, 10, 0.92)" : "rgba(18, 24, 28, 0.85)";
@@ -980,8 +1257,8 @@ function SupplierTruckView() {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const label = st.active
-        ? `FORNECEDOR · ${st.unloaded}/${st.totalPallets} · ${Math.ceil(st.timeLeft)}s`
-        : `PRÓXIMO FORNECEDOR · ${Math.max(1, Math.ceil(st.nextArriveIn))}s`;
+        ? `FORNECEDOR · ${st.unloaded}/${st.totalPallets} · ${sec}s`
+        : `PRÓXIMO FORNECEDOR · ${sec}s`;
       ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2, canvas.width - 36);
       texture.needsUpdate = true;
     }
@@ -990,25 +1267,38 @@ function SupplierTruckView() {
   return (
     <group>
       <group ref={ref} position={[SUPPLIER_DOCK.dockX - 7, 0, SUPPLIER_DOCK.z]}>
-        <mesh castShadow position={[0, 1.35, 0]}>
-          <boxGeometry args={[2.3, 2.3, 5.4]} />
-          <meshStandardMaterial color="#e2e8f0" roughness={0.6} />
-        </mesh>
-        <mesh position={[0, 1.35, 0]}>
-          <boxGeometry args={[2.34, 0.35, 5.42]} />
-          <meshStandardMaterial color="#f59e0b" roughness={0.5} />
-        </mesh>
-        <mesh castShadow position={[0, 0.95, 3.35]}>
-          <boxGeometry args={[2.1, 1.6, 1.4]} />
-          <meshStandardMaterial color="#d97706" roughness={0.5} />
-        </mesh>
-        <mesh position={[0, 1.25, 4.06]}>
-          <boxGeometry args={[1.7, 0.55, 0.05]} />
-          <meshStandardMaterial color="#93c5fd" roughness={0.2} />
-        </mesh>
+        <mesh
+          ref={freezeStaticTransform}
+          castShadow
+          position={[0, 1.35, 0]}
+          geometry={SUPPLIER_CARGO_GEO}
+          material={SUPPLIER_CARGO_MAT}
+        />
+        <mesh
+          ref={freezeStaticTransform}
+          position={[0, 1.35, 0]}
+          geometry={SUPPLIER_STRIPE_GEO}
+          material={SUPPLIER_STRIPE_MAT}
+        />
+        <mesh
+          ref={freezeStaticTransform}
+          castShadow
+          position={[0, 0.95, 3.35]}
+          geometry={SUPPLIER_CAB_GEO}
+          material={SUPPLIER_CAB_MAT}
+        />
+        <mesh
+          ref={freezeStaticTransform}
+          position={[0, 1.25, 4.06]}
+          geometry={SUPPLIER_GLASS_GEO}
+          material={SUPPLIER_GLASS_MAT}
+        />
       </group>
       <sprite
-        ref={sprite}
+        ref={(el) => {
+          sprite.current = el;
+          freezeStaticTransform(el);
+        }}
         position={[SUPPLIER_DOCK.x + 0.6, 2.55, SUPPLIER_DOCK.z]}
         scale={[3.8, 0.95, 1]}
       >
@@ -1018,27 +1308,38 @@ function SupplierTruckView() {
   );
 }
 
+const AGV_CTRL_BASE_GEO = new THREE.BoxGeometry(0.65, 1, 0.5);
+const AGV_CTRL_SCREEN_GEO = new THREE.BoxGeometry(0.55, 0.35, 0.08);
+const AGV_CTRL_BASE_MAT = new THREE.MeshStandardMaterial({ color: "#34434a" });
+
 function AgvControl({ splitActive = false }: { splitActive?: boolean }) {
   const text = useRef<HTMLSpanElement>(null);
   const screenMat = useRef<THREE.MeshStandardMaterial>(null);
-  const lastSig = useRef("");
+  const spriteMat = useRef<THREE.SpriteMaterial>(null);
+  const lastLevel = useRef(-1);
+  const lastRoute = useRef(-1);
+  const lastSplit = useRef<boolean | null>(null);
   const show = useUI((s) => s.screen === "game" && !s.paused && !s.tutorial);
-  const badge = useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 512;
-    canvas.height = 128;
-    const ctx = canvas.getContext("2d");
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    return { canvas, ctx, texture };
-  }, []);
-  useEffect(() => () => badge.texture.dispose(), [badge]);
+
+  const didSync = useRef(false);
 
   useFrame(() => {
+    if (didSync.current && !runtime.sceneActive) return;
+    didSync.current = true;
     const d = runtime.game?.logistics.delivery;
     const level = d?.agvLevel ?? 0;
-    const route = AGV_ROUTE_OPTIONS[d?.agvRoute ?? 0] ?? AGV_ROUTE_OPTIONS[0];
+    const routeIdx = d?.agvRoute ?? 0;
+    if (
+      lastLevel.current === level &&
+      lastRoute.current === routeIdx &&
+      lastSplit.current === splitActive
+    ) {
+      return;
+    }
+    lastLevel.current = level;
+    lastRoute.current = routeIdx;
+    lastSplit.current = splitActive;
+    const route = AGV_ROUTE_OPTIONS[routeIdx] ?? AGV_ROUTE_OPTIONS[0];
     const accent =
       level <= 0
         ? "#f59e0b"
@@ -1055,36 +1356,29 @@ function AgvControl({ splitActive = false }: { splitActive?: boolean }) {
       level > 0
         ? `AGV Nv ${level} · Rota ${route.id + 1}: ${route.shortName} (${route.riskLabel})`
         : "AGV bloqueado · 3★ Fase 1 + Oficina Kaizen";
-    if (text.current && lastSig.current !== label) {
+    if (text.current) {
       text.current.textContent = label;
     }
-    if (splitActive && lastSig.current !== label && badge.ctx) {
-      const { ctx, canvas, texture } = badge;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "rgba(22, 30, 34, 0.92)";
-      ctx.beginPath();
-      ctx.roundRect(8, 8, canvas.width - 16, canvas.height - 16, 16);
-      ctx.fill();
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 6;
-      ctx.stroke();
-      ctx.fillStyle = accent;
-      ctx.font = '700 28px "Inter", system-ui, sans-serif';
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2, canvas.width - 32);
-      texture.needsUpdate = true;
+    if (splitActive && spriteMat.current) {
+      spriteMat.current.map = agvControlTexture(accent, label);
+      spriteMat.current.needsUpdate = true;
     }
-    lastSig.current = label;
   });
   return (
-    <group position={[AGV_CONTROL.x, 0, AGV_CONTROL.z]}>
-      <mesh castShadow position={[0, 0.5, 0]}>
-        <boxGeometry args={[0.65, 1, 0.5]} />
-        <meshStandardMaterial color="#34434a" />
-      </mesh>
-      <mesh position={[0, 1, 0.1]} rotation-x={-0.3}>
-        <boxGeometry args={[0.55, 0.35, 0.08]} />
+    <group ref={freezeStaticTransform} position={[AGV_CONTROL.x, 0, AGV_CONTROL.z]}>
+      <mesh
+        ref={freezeStaticTransform}
+        castShadow
+        position={[0, 0.5, 0]}
+        geometry={AGV_CTRL_BASE_GEO}
+        material={AGV_CTRL_BASE_MAT}
+      />
+      <mesh
+        ref={freezeStaticTransform}
+        position={[0, 1, 0.1]}
+        rotation-x={-0.3}
+        geometry={AGV_CTRL_SCREEN_GEO}
+      >
         <meshStandardMaterial
           ref={screenMat}
           color="#62cfa6"
@@ -1101,8 +1395,8 @@ function AgvControl({ splitActive = false }: { splitActive?: boolean }) {
         </Html>
       )}
       {show && splitActive && (
-        <sprite position={[0, 1.6, 0]} scale={[3.4, 0.85, 1]}>
-          <spriteMaterial map={badge.texture} transparent depthWrite={false} />
+        <sprite ref={freezeStaticTransform} position={[0, 1.6, 0]} scale={[3.4, 0.85, 1]}>
+          <spriteMaterial ref={spriteMat} transparent depthWrite={false} />
         </sprite>
       )}
     </group>

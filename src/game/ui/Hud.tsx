@@ -69,8 +69,17 @@ const TONE: Record<string, string> = {
 
 function OrdersHud() {
   const orders = useUI((s) => s.hud.orders);
+  const hasKanban = useUI((s) => Boolean(s.hud.kanbanBoard));
+  const kanbanOpen = useUI((s) => s.kanbanOpen);
+  const trainingMode = useUI((s) => s.trainingMode || Boolean(s.hud.tutorial));
+  const kanbanShown = hasKanban && !trainingMode;
+  if (kanbanShown && kanbanOpen) return null;
   return (
-    <div className="absolute left-3 top-3 flex max-w-[calc(100%-15rem)] flex-wrap gap-2">
+    <div
+      className={`absolute left-3 flex max-w-[calc(100%-8.5rem)] flex-wrap gap-2 sm:max-w-[calc(100%-15rem)] ${
+        kanbanShown ? "top-12" : "top-3"
+      }`}
+    >
       {orders.map((o) => (
         <OrderCard key={o.id} o={o} />
       ))}

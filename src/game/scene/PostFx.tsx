@@ -1,6 +1,8 @@
 import { Bloom, EffectComposer, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { Effect, EffectAttribute, ToneMappingMode } from "postprocessing";
 import { useMemo } from "react";
+import type { GraphicsProfile } from "../progress";
+import { GRAPHICS_SPECS } from "./runtime";
 
 /**
  * Scrubs NaN/Inf and clamps HDR before bloom. On some GPUs (notably Apple) a
@@ -29,7 +31,7 @@ export const BLOOM_THRESHOLD = 1;
 export const BLOOM_INTENSITY = 0.7;
 export const VIGNETTE_DARKNESS = 0.5;
 
-export type PostFxQuality = "alta" | "baixa";
+export type PostFxQuality = GraphicsProfile;
 
 export function PostFx({
   quality,
@@ -40,7 +42,8 @@ export function PostFx({
 }) {
   const sanitize = useMemo(() => new SanitizeEffect(), []);
   const mode: PostFxQuality = quality ?? (lowPerf ? "baixa" : "alta");
-  if (mode === "baixa") return null;
+  const bloomScale = GRAPHICS_SPECS[mode].bloomScale;
+  if (mode === "baixa" || bloomScale <= 0) return null;
   return (
     <EffectComposer multisampling={0}>
       <primitive object={sanitize} />
@@ -49,7 +52,7 @@ export function PostFx({
         luminanceSmoothing={0.15}
         intensity={BLOOM_INTENSITY}
         levels={2}
-        resolutionScale={0.5}
+        resolutionScale={bloomScale}
         mipmapBlur
       />
       <Vignette offset={0.32} darkness={VIGNETTE_DARKNESS} />

@@ -10,6 +10,12 @@ import { iconTexture, oilTexture } from "./textures";
 
 const MACHINES = new Set(["press", "weld", "assembly", "packer", "labeler"]);
 
+const FX_BAR_BG_GEO = new THREE.PlaneGeometry(0.72, 0.14);
+const FX_BAR_FILL_GEO = new THREE.PlaneGeometry(0.64, 0.08);
+const FX_BAR_BG_MAT = new THREE.MeshBasicMaterial({ color: "#15181b" });
+const OIL_PLANE_GEO = new THREE.PlaneGeometry(1.25, 1.25);
+const OIL_RING_GEO = new THREE.RingGeometry(0.42, 0.54, 28);
+
 function MachineFx({ tile }: { tile: Tile }) {
   const bar = useRef<THREE.Group>(null);
   const fill = useRef<THREE.Mesh>(null);
@@ -20,10 +26,25 @@ function MachineFx({ tile }: { tile: Tile }) {
   const iconMat = useRef<THREE.SpriteMaterial>(null);
   const lastColor = useRef("");
   const lastTex = useRef<THREE.Texture | null>(null);
+  const didSync = useRef(false);
+  const wasActive = useRef(true);
 
   useFrame((state) => {
     const g = runtime.game;
     if (!g || !bar.current || !fill.current || !fillMat.current) return;
+    if (didSync.current && !runtime.sceneActive) return;
+    if (g.level.mode === "warehouse") {
+      if (didSync.current) return;
+    }
+    const maybeActive =
+      tile.progress > 0 ||
+      tile.overtime > 0 ||
+      tile.state === "jammed" ||
+      (tile.kind === "press" && tile.item !== null) ||
+      (tile.kind === "labeler" && tile.item !== null);
+    if (!maybeActive && !wasActive.current && didSync.current) return;
+    didSync.current = true;
+
     const t = state.clock.elapsedTime;
     let frac = -1;
     let color = "#f2c230";
@@ -51,11 +72,12 @@ function MachineFx({ tile }: { tile: Tile }) {
         fillMat.current.color.set(color);
       }
     }
+    let showIcon = false;
     if (icon.current && iconMat.current) {
       const warn =
         tile.kind === "press" && tile.item?.kind === "carcaca" && tile.overtime > T.PRESS_WARN;
       const jam = tile.state === "jammed" && tile.item?.kind === "sucata";
-      const showIcon = warn || jam;
+      showIcon = warn || jam;
       if (icon.current.visible !== showIcon) icon.current.visible = showIcon;
       if (showIcon) {
         const nextTex = jam ? jamTex : warnTex;
@@ -67,18 +89,15 @@ function MachineFx({ tile }: { tile: Tile }) {
         icon.current.scale.setScalar(0.42 + (warn ? Math.sin(t * 16) * 0.04 : 0));
       }
     }
+    wasActive.current = showBar || showIcon || maybeActive;
   });
 
   return (
     <group position={[tile.x, 0, tile.z]}>
       <Billboard position={[0, 1.45, 0]}>
         <group ref={bar}>
-          <mesh>
-            <planeGeometry args={[0.72, 0.14]} />
-            <meshBasicMaterial color="#15181b" />
-          </mesh>
-          <mesh ref={fill} position={[0, 0, 0.001]}>
-            <planeGeometry args={[0.64, 0.08]} />
+          <mesh geometry={FX_BAR_BG_GEO} material={FX_BAR_BG_MAT} />
+          <mesh ref={fill} position={[0, 0, 0.001]} geometry={FX_BAR_FILL_GEO}>
             <meshBasicMaterial ref={fillMat} color="#f2c230" />
           </mesh>
         </group>
@@ -93,8 +112,19 @@ function MachineFx({ tile }: { tile: Tile }) {
 function OilFx() {
   const refs = useRef<(THREE.Mesh | null)[]>([]);
   const ringRefs = useRef<(THREE.Mesh | null)[]>([]);
-  const tex = useMemo(() => oilTexture(), []);
-  const ringGeo = useMemo(() => new THREE.RingGeometry(0.42, 0.54, 28), []);
+  const didSync = useRef(false);
+  const hadOil = useRef(false);
+  const oilMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        map: oilTexture(),
+        transparent: true,
+        roughness: 0.05,
+        metalness: 0.6,
+        depthWrite: false,
+      }),
+    [],
+  );
   const ringMats = useMemo(
     () =>
       [0, 1, 2].map(
@@ -130,6 +160,11 @@ function OilFx() {
   useFrame(() => {
     const g = runtime.game;
     if (!g) return;
+    if (didSync.current && !runtime.sceneActive) return;
+    const hasOil = g.oil.length > 0;
+    if (!hasOil && !hadOil.current && didSync.current) return;
+    didSync.current = true;
+    hadOil.current = hasOil;
     for (let i = 0; i < 3; i++) {
       const m = refs.current[i];
       const ring = ringRefs.current[i];
@@ -140,7 +175,6 @@ function OilFx() {
         if (o) {
           m.position.set(o.x, 0.012, o.z);
           m.scale.setScalar(Math.max(0.02, 1 - (o.cleanProgress ?? 0) * 0.95));
-          (m.material as THREE.MeshStandardMaterial).opacity = 1;
         }
       }
       if (ring) {
@@ -161,22 +195,15 @@ function OilFx() {
         <group key={i}>
           <mesh
             ref={(m) => (refs.current[i] = m)}
+            geometry={OIL_PLANE_GEO}
+            material={oilMat}
             rotation={[-Math.PI / 2, 0, i]}
             visible={false}
             renderOrder={2}
-          >
-            <planeGeometry args={[1.25, 1.25]} />
-            <meshStandardMaterial
-              map={tex}
-              transparent
-              roughness={0.05}
-              metalness={0.6}
-              depthWrite={false}
-            />
-          </mesh>
+          />
           <mesh
             ref={(m) => (ringRefs.current[i] = m)}
-            geometry={ringGeo}
+            geometry={OIL_RING_GEO}
             material={ringMat}
             rotation={[-Math.PI / 2, 0, 0]}
             visible={false}
@@ -189,13 +216,12 @@ function OilFx() {
 }
 
 export function Fx({ game }: { game: Game }) {
+  const machines = useMemo(() => game.tiles.filter((t) => MACHINES.has(t.kind)), [game.tiles]);
   return (
     <group>
-      {game.tiles
-        .filter((t) => MACHINES.has(t.kind))
-        .map((t) => (
-          <MachineFx key={t.x + "," + t.z} tile={t} />
-        ))}
+      {machines.map((t) => (
+        <MachineFx key={t.x + "," + t.z} tile={t} />
+      ))}
       <OilFx />
     </group>
   );

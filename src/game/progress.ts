@@ -4,6 +4,7 @@ import { PRODUCTS } from "./sim/items";
 import type { ProductKind } from "./sim/types";
 export const PROGRESS_KEY = "turno-caotico:progresso";
 export type ProductStock = Record<ProductKind, number>;
+export type GraphicsProfile = "alta" | "media" | "baixa";
 export interface Progress {
   coins: number;
   modules: Modules;
@@ -12,6 +13,7 @@ export interface Progress {
   bestStars: [number, number];
   names: string[];
   reduced: boolean;
+  graphics: GraphicsProfile;
   stockByProduct: ProductStock;
 }
 export function splitLegacyStock(totalRaw: number): ProductStock {
@@ -36,6 +38,7 @@ export function defaultProgress(): Progress {
     bestStars: [0, 0],
     names: ["Lumi", "Beni", "Lumi 2", "Beni 2"],
     reduced: false,
+    graphics: "alta",
     stockByProduct: { lanterna: 3, radio: 3, controle: 2 },
   };
 }
@@ -75,7 +78,13 @@ export function readProgress(): Progress {
     if (Array.isArray(data.bestStars)) {
       fallback.bestStars = [star(data.bestStars[0]), star(data.bestStars[1])];
     }
-    fallback.reduced = data.reduced === true;
+    if (data.graphics === "alta" || data.graphics === "media" || data.graphics === "baixa") {
+      fallback.graphics = data.graphics;
+      fallback.reduced = data.graphics === "baixa";
+    } else {
+      fallback.reduced = data.reduced === true;
+      fallback.graphics = fallback.reduced ? "baixa" : "alta";
+    }
     if (data.stockByProduct && typeof data.stockByProduct === "object") {
       fallback.stockByProduct = {
         lanterna: count(data.stockByProduct.lanterna),

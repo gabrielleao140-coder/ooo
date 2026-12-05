@@ -7,6 +7,7 @@ import {
   type CharacterVariant,
   weldingMaskAngle,
 } from "./characterAction";
+import { freezeStaticTransform, mergeGeometryParts } from "./geometryMerge";
 import { runtime } from "./runtime";
 
 export interface WeldingRigState {
@@ -89,6 +90,135 @@ function updateCableGeometry(geo: THREE.BufferGeometry, curve: THREE.CatmullRomC
   geo.computeBoundingSphere();
 }
 
+const WELD_SPARK_GEO = new THREE.BoxGeometry(0.015, 0.015, 0.065);
+const WELD_SPARK_MAT = new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false });
+const WELD_CABLE_MAT = new THREE.MeshStandardMaterial({
+  color: "#585862",
+  roughness: 0.75,
+  metalness: 0.1,
+});
+const WELD_BOLTS_GEO = mergeGeometryParts([
+  {
+    geometry: new THREE.CylinderGeometry(0.022, 0.022, 0.036, 10),
+    x: -0.215,
+    rz: Math.PI / 2,
+  },
+  {
+    geometry: new THREE.CylinderGeometry(0.022, 0.022, 0.036, 10),
+    x: 0.215,
+    rz: Math.PI / 2,
+  },
+]);
+const WELD_BOLT_MAT = new THREE.MeshStandardMaterial({
+  color: "#686d78",
+  metalness: 0.5,
+  roughness: 0.4,
+});
+const WELD_HELMET_SHELL_GEO = mergeGeometryParts([
+  { geometry: new THREE.BoxGeometry(0.35, 0.26, 0.042) },
+  { geometry: new THREE.BoxGeometry(0.36, 0.08, 0.16), y: 0.13, z: -0.075, rx: 0.22 },
+]);
+const WELD_HELMET_SIDES_GEO = mergeGeometryParts([
+  { geometry: new THREE.BoxGeometry(0.04, 0.24, 0.13), x: -0.175, y: -0.01, z: -0.06 },
+  { geometry: new THREE.BoxGeometry(0.04, 0.24, 0.13), x: 0.175, y: -0.01, z: -0.06 },
+]);
+const WELD_HELMET_MAT = new THREE.MeshStandardMaterial({
+  color: "#474952",
+  roughness: 0.5,
+  metalness: 0.2,
+});
+const WELD_HELMET_SIDE_MAT = new THREE.MeshStandardMaterial({ color: "#41434c", roughness: 0.55 });
+const WELD_VISOR_FRAME_GEO = new THREE.BoxGeometry(0.23, 0.105, 0.018);
+const WELD_VISOR_FRAME_MAT = new THREE.MeshStandardMaterial({
+  color: "#5c606b",
+  roughness: 0.45,
+  metalness: 0.3,
+});
+const WELD_VISOR_GLASS_GEO = new THREE.BoxGeometry(0.185, 0.072, 0.012);
+const WELD_VISOR_GLASS_MAT = new THREE.MeshStandardMaterial({
+  color: "#1b3154",
+  roughness: 0.18,
+  metalness: 0.45,
+});
+const WELD_GLOVE_LEFT_GEO = mergeGeometryParts([
+  {
+    geometry: new THREE.CylinderGeometry(0.052, 0.042, 0.065, 10),
+    x: 0.185,
+    y: -0.005,
+    rz: Math.PI / 2,
+  },
+  { geometry: new THREE.BoxGeometry(0.09, 0.082, 0.082), x: 0.245, y: -0.008 },
+]);
+const WELD_GLOVE_RIGHT_GEO = mergeGeometryParts([
+  {
+    geometry: new THREE.CylinderGeometry(0.042, 0.052, 0.065, 10),
+    x: -0.185,
+    y: -0.005,
+    rz: Math.PI / 2,
+  },
+  { geometry: new THREE.BoxGeometry(0.09, 0.082, 0.082), x: -0.245, y: -0.008 },
+]);
+const WELD_GLOVE_MAT = new THREE.MeshStandardMaterial({
+  color: CHARACTER_APPEARANCE.lumi.gloves,
+  roughness: 0.85,
+});
+const WELD_GLOVE_MATS: Record<CharacterVariant, THREE.MeshStandardMaterial> = {
+  lumi: WELD_GLOVE_MAT,
+  beni: WELD_GLOVE_MAT,
+};
+const WELD_HANDLE_GEO = new THREE.CylinderGeometry(0.02, 0.024, 0.14, 10);
+const WELD_HANDLE_MAT = new THREE.MeshStandardMaterial({ color: "#3c3f47", roughness: 0.75 });
+const WELD_JAW_GEO = new THREE.BoxGeometry(0.036, 0.052, 0.03);
+const WELD_JAW_MAT = new THREE.MeshStandardMaterial({
+  color: "#838994",
+  metalness: 0.65,
+  roughness: 0.35,
+});
+const WELD_ROD_GEO = new THREE.CylinderGeometry(0.007, 0.007, 0.17, 8);
+const WELD_ROD_MAT = new THREE.MeshStandardMaterial({
+  color: "#e0e6ec",
+  metalness: 0.9,
+  roughness: 0.2,
+});
+const WELDER_BODY_GEO = new THREE.BoxGeometry(0.24, 0.21, 0.2);
+const WELDER_TRIM_GEO = new THREE.BoxGeometry(0.13, 0.19, 0.21);
+const WELDER_ACCENTS_GEO = mergeGeometryParts([
+  { geometry: new THREE.BoxGeometry(0.12, 0.025, 0.032), y: 0.255 },
+  { geometry: new THREE.BoxGeometry(0.024, 0.03, 0.028), x: -0.048, y: 0.235 },
+  { geometry: new THREE.BoxGeometry(0.024, 0.03, 0.028), x: 0.048, y: 0.235 },
+  { geometry: new THREE.BoxGeometry(0.045, 0.045, 0.015), x: -0.055, y: 0.15, z: 0.115 },
+]);
+const WELDER_FACE_GEO = new THREE.BoxGeometry(0.16, 0.15, 0.015);
+const WELDER_FACE_MAT = new THREE.MeshStandardMaterial({ color: "#272c34", roughness: 0.6 });
+const WELDER_SCREEN_GEO = new THREE.BoxGeometry(0.05, 0.035, 0.015);
+const WELDER_SCREEN_MAT = new THREE.MeshStandardMaterial({ color: "#182232", roughness: 0.3 });
+const WELDER_DIAL_GEO = new THREE.CylinderGeometry(0.022, 0.022, 0.022, 10);
+const WELDER_DIAL_MAT = new THREE.MeshStandardMaterial({
+  color: "#6e7580",
+  metalness: 0.5,
+  roughness: 0.4,
+});
+const WELDER_BODY_MATS: Record<CharacterVariant, THREE.MeshStandardMaterial> = {
+  lumi: new THREE.MeshStandardMaterial({
+    color: CHARACTER_APPEARANCE.lumi.welderBody,
+    roughness: 0.45,
+    metalness: 0.2,
+  }),
+  beni: new THREE.MeshStandardMaterial({
+    color: CHARACTER_APPEARANCE.beni.welderBody,
+    roughness: 0.45,
+    metalness: 0.2,
+  }),
+};
+const WELDER_PANEL_MAT = new THREE.MeshStandardMaterial({
+  color: CHARACTER_APPEARANCE.lumi.welderPanel,
+  roughness: 0.45,
+});
+const WELDER_PANEL_MATS: Record<CharacterVariant, THREE.MeshStandardMaterial> = {
+  lumi: WELDER_PANEL_MAT,
+  beni: WELDER_PANEL_MAT,
+};
+
 export function WeldingView({
   variant,
   rootRef,
@@ -104,7 +234,6 @@ export function WeldingView({
   armRightBone: THREE.Bone | undefined;
   rigStateRef: React.RefObject<WeldingRigState>;
 }) {
-  const outfit = CHARACTER_APPEARANCE[variant];
   const maskPivotRef = useRef<THREE.Group>(null);
   const maskGroupRef = useRef<THREE.Group>(null);
   const leftGloveRef = useRef<THREE.Group>(null);
@@ -119,12 +248,12 @@ export function WeldingView({
   const whiteLightRef = useRef<THREE.PointLight>(null);
 
   const maskAngleRef = useRef(weldingMaskAngle(false));
+  const didSync = useRef(false);
+  const wasWelding = useRef(false);
+  const lastShowMask = useRef(false);
+  const lastShowGloves = useRef(false);
+  const maskSettled = useRef(true);
   const cableGeo = useMemo(() => createCableGeometry(), []);
-  const sparkGeo = useMemo(() => new THREE.BoxGeometry(0.015, 0.015, 0.065), []);
-  const sparkMat = useMemo(
-    () => new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false }),
-    [],
-  );
   const cableCurve = useMemo(
     () =>
       new THREE.CatmullRomCurve3([
@@ -150,16 +279,31 @@ export function WeldingView({
   useEffect(() => {
     return () => {
       cableGeo.dispose();
-      sparkGeo.dispose();
-      sparkMat.dispose();
     };
-  }, [cableGeo, sparkGeo, sparkMat]);
+  }, [cableGeo]);
 
   useFrame((state, delta) => {
+    if (didSync.current && !runtime.sceneActive) return;
     const st = rigStateRef.current;
     const g = runtime.game;
     const isWelding = st.action === "weld";
     const isPanel = st.action === "panel";
+    const showGloves = isWelding || isPanel || st.hasGloves;
+    if (
+      didSync.current &&
+      !isWelding &&
+      !wasWelding.current &&
+      st.showMask === lastShowMask.current &&
+      showGloves === lastShowGloves.current &&
+      maskSettled.current
+    ) {
+      return;
+    }
+    didSync.current = true;
+    wasWelding.current = isWelding;
+    lastShowMask.current = st.showMask;
+    lastShowGloves.current = showGloves;
+
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
     const reduced = st.reduced || Boolean(g?.extra.reduced);
@@ -176,11 +320,18 @@ export function WeldingView({
       maskAngleRef.current = reduced
         ? targetAngle
         : maskAngleRef.current + (targetAngle - maskAngleRef.current) * (1 - Math.exp(-14 * dt));
+      if (Math.abs(targetAngle - maskAngleRef.current) < 0.0005) {
+        maskAngleRef.current = targetAngle;
+        maskSettled.current = true;
+      } else {
+        maskSettled.current = false;
+      }
       maskPivotRef.current.rotation.x = maskAngleRef.current;
+    } else {
+      maskSettled.current = true;
     }
 
     // 2. Gloves visibility
-    const showGloves = isWelding || isPanel || st.hasGloves;
     if (leftGloveRef.current && leftGloveRef.current.visible !== showGloves) {
       leftGloveRef.current.visible = showGloves;
     }
@@ -278,38 +429,31 @@ export function WeldingView({
         createPortal(
           <group ref={maskGroupRef} visible={false}>
             <group ref={maskPivotRef} position={[0, 0.21, 0.01]}>
-              {/* Side pivot bolts */}
-              {[-0.215, 0.215].map((x) => (
-                <mesh key={x} position={[x, 0, 0]} rotation-z={Math.PI / 2}>
-                  <cylinderGeometry args={[0.022, 0.022, 0.036, 10]} />
-                  <meshStandardMaterial color="#686d78" metalness={0.5} roughness={0.4} />
-                </mesh>
-              ))}
+              <mesh ref={freezeStaticTransform} geometry={WELD_BOLTS_GEO} material={WELD_BOLT_MAT} />
               {/* Charcoal welding helmet shell & dark blue visor */}
-              <group position={[0, -0.045, 0.245]}>
-                <mesh castShadow>
-                  <boxGeometry args={[0.35, 0.26, 0.042]} />
-                  <meshStandardMaterial color="#474952" roughness={0.5} metalness={0.2} />
-                </mesh>
-                <mesh position={[0, 0.13, -0.075]} rotation-x={0.22} castShadow>
-                  <boxGeometry args={[0.36, 0.08, 0.16]} />
-                  <meshStandardMaterial color="#474952" roughness={0.5} metalness={0.2} />
-                </mesh>
-                {[-0.175, 0.175].map((x) => (
-                  <mesh key={x} position={[x, -0.01, -0.06]} castShadow>
-                    <boxGeometry args={[0.04, 0.24, 0.13]} />
-                    <meshStandardMaterial color="#41434c" roughness={0.55} />
-                  </mesh>
-                ))}
-                {/* Visor frame + dark blue protective glass */}
-                <mesh position={[0, 0.045, 0.023]}>
-                  <boxGeometry args={[0.23, 0.105, 0.018]} />
-                  <meshStandardMaterial color="#5c606b" roughness={0.45} metalness={0.3} />
-                </mesh>
-                <mesh position={[0, 0.045, 0.03]}>
-                  <boxGeometry args={[0.185, 0.072, 0.012]} />
-                  <meshStandardMaterial color="#1b3154" roughness={0.18} metalness={0.45} />
-                </mesh>
+              <group ref={freezeStaticTransform} position={[0, -0.045, 0.245]}>
+                <mesh
+                  ref={freezeStaticTransform}
+                  geometry={WELD_HELMET_SHELL_GEO}
+                  material={WELD_HELMET_MAT}
+                />
+                <mesh
+                  ref={freezeStaticTransform}
+                  geometry={WELD_HELMET_SIDES_GEO}
+                  material={WELD_HELMET_SIDE_MAT}
+                />
+                <mesh
+                  ref={freezeStaticTransform}
+                  position={[0, 0.045, 0.023]}
+                  geometry={WELD_VISOR_FRAME_GEO}
+                  material={WELD_VISOR_FRAME_MAT}
+                />
+                <mesh
+                  ref={freezeStaticTransform}
+                  position={[0, 0.045, 0.03]}
+                  geometry={WELD_VISOR_GLASS_GEO}
+                  material={WELD_VISOR_GLASS_MAT}
+                />
               </group>
             </group>
           </group>,
@@ -320,14 +464,11 @@ export function WeldingView({
       {armLeftBone &&
         createPortal(
           <group ref={leftGloveRef} visible={false}>
-            <mesh position={[0.185, -0.005, 0]} rotation-z={Math.PI / 2}>
-              <cylinderGeometry args={[0.052, 0.042, 0.065, 10]} />
-              <meshStandardMaterial color={outfit.gloves} roughness={0.85} />
-            </mesh>
-            <mesh position={[0.245, -0.008, 0]}>
-              <boxGeometry args={[0.09, 0.082, 0.082]} />
-              <meshStandardMaterial color={outfit.gloves} roughness={0.85} />
-            </mesh>
+            <mesh
+              ref={freezeStaticTransform}
+              geometry={WELD_GLOVE_LEFT_GEO}
+              material={WELD_GLOVE_MATS[variant]}
+            />
           </group>,
           armLeftBone,
         )}
@@ -337,36 +478,38 @@ export function WeldingView({
         createPortal(
           <group>
             <group ref={rightGloveRef} visible={false}>
-              <mesh position={[-0.185, -0.005, 0]} rotation-z={Math.PI / 2}>
-                <cylinderGeometry args={[0.042, 0.052, 0.065, 10]} />
-                <meshStandardMaterial color={outfit.gloves} roughness={0.85} />
-              </mesh>
-              <mesh position={[-0.245, -0.008, 0]}>
-                <boxGeometry args={[0.09, 0.082, 0.082]} />
-                <meshStandardMaterial color={outfit.gloves} roughness={0.85} />
-              </mesh>
+              <mesh
+                ref={freezeStaticTransform}
+                geometry={WELD_GLOVE_RIGHT_GEO}
+                material={WELD_GLOVE_MATS[variant]}
+              />
             </group>
 
             <group ref={holderRef} position={[-0.265, -0.008, 0.01]} visible={false}>
-              <group rotation={[0.2, 0, -0.35]}>
+              <group ref={freezeStaticTransform} rotation={[0.2, 0, -0.35]}>
                 {/* Insulated handle */}
-                <mesh castShadow>
-                  <cylinderGeometry args={[0.02, 0.024, 0.14, 10]} />
-                  <meshStandardMaterial color="#3c3f47" roughness={0.75} />
-                </mesh>
+                <mesh
+                  ref={freezeStaticTransform}
+                  geometry={WELD_HANDLE_GEO}
+                  material={WELD_HANDLE_MAT}
+                />
                 {/* Cable termination anchor at bottom of grip */}
                 <object3D ref={cableEndRef} position={[0, -0.072, 0]} />
                 {/* Metal clamp jaw */}
-                <mesh position={[0, 0.082, 0]} castShadow>
-                  <boxGeometry args={[0.036, 0.052, 0.03]} />
-                  <meshStandardMaterial color="#838994" metalness={0.65} roughness={0.35} />
-                </mesh>
+                <mesh
+                  ref={freezeStaticTransform}
+                  position={[0, 0.082, 0]}
+                  geometry={WELD_JAW_GEO}
+                  material={WELD_JAW_MAT}
+                />
                 {/* Thin welding rod extending toward the board */}
-                <group position={[-0.01, 0.095, 0]} rotation-z={1.18}>
-                  <mesh position={[0, 0.085, 0]}>
-                    <cylinderGeometry args={[0.007, 0.007, 0.17, 8]} />
-                    <meshStandardMaterial color="#e0e6ec" metalness={0.9} roughness={0.2} />
-                  </mesh>
+                <group ref={freezeStaticTransform} position={[-0.01, 0.095, 0]} rotation-z={1.18}>
+                  <mesh
+                    ref={freezeStaticTransform}
+                    position={[0, 0.085, 0]}
+                    geometry={WELD_ROD_GEO}
+                    material={WELD_ROD_MAT}
+                  />
                   <object3D ref={tipRef} position={[0, 0.17, 0]} />
                 </group>
               </group>
@@ -377,54 +520,52 @@ export function WeldingView({
 
       {/* Portable welding machine on floor beside character */}
       <group ref={welderGroupRef} position={[0.4, 0, 0.08]} rotation-y={-0.35} visible={false}>
-        <mesh position={[0, 0.125, 0]} castShadow>
-          <boxGeometry args={[0.24, 0.21, 0.2]} />
-          <meshStandardMaterial color={outfit.welderBody} roughness={0.45} metalness={0.2} />
-        </mesh>
-        {/* Yellow accent side/front trim */}
-        <mesh position={[0.06, 0.125, 0.02]} castShadow>
-          <boxGeometry args={[0.13, 0.19, 0.21]} />
-          <meshStandardMaterial color={outfit.welderPanel} roughness={0.45} />
-        </mesh>
-        {/* Carry handle */}
-        <mesh position={[0, 0.255, 0]}>
-          <boxGeometry args={[0.12, 0.025, 0.032]} />
-          <meshStandardMaterial color={outfit.welderPanel} roughness={0.4} />
-        </mesh>
-        {[-0.048, 0.048].map((x) => (
-          <mesh key={x} position={[x, 0.235, 0]}>
-            <boxGeometry args={[0.024, 0.03, 0.028]} />
-            <meshStandardMaterial color={outfit.welderPanel} roughness={0.4} />
-          </mesh>
-        ))}
-        {/* Front control face */}
-        <mesh position={[-0.02, 0.125, 0.105]}>
-          <boxGeometry args={[0.16, 0.15, 0.015]} />
-          <meshStandardMaterial color="#272c34" roughness={0.6} />
-        </mesh>
-        <mesh position={[-0.055, 0.15, 0.115]}>
-          <boxGeometry args={[0.045, 0.045, 0.015]} />
-          <meshStandardMaterial color={outfit.welderPanel} roughness={0.4} />
-        </mesh>
-        <mesh position={[0.02, 0.15, 0.115]}>
-          <boxGeometry args={[0.05, 0.035, 0.015]} />
-          <meshStandardMaterial color="#182232" roughness={0.3} />
-        </mesh>
-        <mesh position={[-0.02, 0.085, 0.116]} rotation-x={Math.PI / 2}>
-          <cylinderGeometry args={[0.022, 0.022, 0.022, 10]} />
-          <meshStandardMaterial color="#6e7580" metalness={0.5} roughness={0.4} />
-        </mesh>
+        <mesh
+          ref={freezeStaticTransform}
+          position={[0, 0.125, 0]}
+          geometry={WELDER_BODY_GEO}
+          material={WELDER_BODY_MATS[variant]}
+          castShadow
+        />
+        <mesh
+          ref={freezeStaticTransform}
+          position={[0.06, 0.125, 0.02]}
+          geometry={WELDER_TRIM_GEO}
+          material={WELDER_PANEL_MATS[variant]}
+        />
+        <mesh
+          ref={freezeStaticTransform}
+          geometry={WELDER_ACCENTS_GEO}
+          material={WELDER_PANEL_MATS[variant]}
+        />
+        <mesh
+          ref={freezeStaticTransform}
+          position={[-0.02, 0.125, 0.105]}
+          geometry={WELDER_FACE_GEO}
+          material={WELDER_FACE_MAT}
+        />
+        <mesh
+          ref={freezeStaticTransform}
+          position={[0.02, 0.15, 0.115]}
+          geometry={WELDER_SCREEN_GEO}
+          material={WELDER_SCREEN_MAT}
+        />
+        <mesh
+          ref={freezeStaticTransform}
+          position={[-0.02, 0.085, 0.116]}
+          rotation-x={Math.PI / 2}
+          geometry={WELDER_DIAL_GEO}
+          material={WELDER_DIAL_MAT}
+        />
       </group>
 
       {/* Curved cable connecting machine to electrode holder */}
-      <mesh ref={cableMeshRef} geometry={cableGeo} visible={false} castShadow>
-        <meshStandardMaterial color="#585862" roughness={0.75} metalness={0.1} />
-      </mesh>
+      <mesh ref={cableMeshRef} geometry={cableGeo} material={WELD_CABLE_MAT} visible={false} />
 
       {/* Sparks at electrode tip */}
       <instancedMesh
         ref={sparksRef}
-        args={[sparkGeo, sparkMat, SPARK_COUNT]}
+        args={[WELD_SPARK_GEO, WELD_SPARK_MAT, SPARK_COUNT]}
         visible={false}
         frustumCulled={false}
       />

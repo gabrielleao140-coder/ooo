@@ -5,6 +5,7 @@ import {
   readProgress,
   recordBestStars,
   saveProgress,
+  type GraphicsProfile,
   type Progress,
 } from "./progress";
 import { LEVELS } from "./levels";
@@ -171,6 +172,7 @@ interface UIState {
   hydrateProgress: () => void;
   setPlayerName: (index: number, name: string) => void;
   setReduced: (value: boolean) => void;
+  setGraphics: (profile: GraphicsProfile) => void;
   buy: (key: ModuleKey | FleetKey) => void;
   screen: Screen;
   players: number;
@@ -207,6 +209,9 @@ interface UIState {
   forkliftCabin: boolean;
   forkliftCabins: [boolean, boolean, boolean, boolean];
   toggleForkliftCabin: (player?: number) => void;
+  kanbanOpen: boolean;
+  setKanbanOpen: (open: boolean) => void;
+  toggleKanban: () => void;
   pushToast: (text: string, tone: ToastTone) => void;
 }
 
@@ -303,7 +308,14 @@ export const useUI = create<UIState>((set, get) => ({
     }),
   setReduced: (reduced) =>
     set((s) => {
-      const progress = { ...s.progress, reduced };
+      const graphics: GraphicsProfile = reduced ? "baixa" : "alta";
+      const progress = { ...s.progress, reduced, graphics };
+      saveProgress(progress);
+      return { progress };
+    }),
+  setGraphics: (graphics) =>
+    set((s) => {
+      const progress = { ...s.progress, graphics, reduced: graphics === "baixa" };
       saveProgress(progress);
       return { progress };
     }),
@@ -365,6 +377,7 @@ export const useUI = create<UIState>((set, get) => ({
         itemKeys: [],
         tutorial: false,
         seenTutorial: true,
+        kanbanOpen: true,
       };
     }),
   startTraining: (levelIndex) =>
@@ -428,6 +441,7 @@ export const useUI = create<UIState>((set, get) => ({
         itemKeys: [],
         tutorial: false,
         seenTutorial: true,
+        kanbanOpen: true,
       };
     }),
   toMenu: () => {
@@ -486,6 +500,9 @@ export const useUI = create<UIState>((set, get) => ({
         forkliftCabin: idx === (s.onlineRole !== null ? s.viewPlayer : 0) ? val : s.forkliftCabin,
       };
     }),
+  kanbanOpen: true,
+  setKanbanOpen: (kanbanOpen) => set({ kanbanOpen }),
+  toggleKanban: () => set((s) => ({ kanbanOpen: !s.kanbanOpen })),
   pushToast: (text, tone) => {
     const id = toastId++;
     set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, tone }] }));
